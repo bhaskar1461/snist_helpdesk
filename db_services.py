@@ -2690,6 +2690,98 @@ class DemoDbService(BaseMySQLService):
             WHERE 1=1
         """
 
+    def _resolve_user_ids(self, viewer_or_id):
+        """
+        Resolve all potential identity IDs for a user across helpdesk_staff_roles,
+        teacher_info, and helpdesk_users (handles dual teacher_id vs staff_id identity).
+        """
+        if not viewer_or_id:
+            return []
+
+        ids = set()
+        email = None
+        if isinstance(viewer_or_id, dict):
+            uid = viewer_or_id.get("id")
+            if uid is not None and str(uid).strip():
+                try:
+                    ids.add(int(uid))
+                except (ValueError, TypeError):
+                    pass
+            email = (viewer_or_id.get("email") or viewer_or_id.get("user_email") or "").strip().lower()
+        else:
+            try:
+                ids.add(int(viewer_or_id))
+            except (ValueError, TypeError):
+                pass
+
+        if not self.enabled:
+            try:
+                from app.demo_engine import GLOBAL_DB_STATE
+                for s in GLOBAL_DB_STATE.tables.get("helpdesk_staff_roles", []):
+                    s_id = s.get("id")
+                    t_id = s.get("teacher_id")
+                    s_email = str(s.get("email") or "").strip().lower()
+                    if (s_id in ids) or (t_id in ids) or (email and s_email == email):
+                        if s_id:
+                            ids.add(int(s_id))
+                        if t_id:
+                            ids.add(int(t_id))
+                if email:
+                    for t in GLOBAL_DB_STATE.tables.get("teacher_info", []):
+                        if str(t.get("EMAIL_ID") or "").strip().lower() == email:
+                            if t.get("TEACHER_ID"):
+                                ids.add(int(t["TEACHER_ID"]))
+            except Exception:
+                pass
+            return sorted(ids)
+
+        try:
+            with self.connection() as conn, conn.cursor() as cur:
+                conditions = []
+                params = []
+                for i in list(ids):
+                    conditions.append("id = %s OR teacher_id = %s")
+                    params.extend([i, i])
+                if email:
+                    conditions.append("LOWER(email) = LOWER(%s)")
+                    params.append(email)
+
+                if conditions:
+                    cur.execute(
+                        f"SELECT id, teacher_id FROM helpdesk_staff_roles WHERE {' OR '.join(conditions)}",
+                        tuple(params),
+                    )
+                    for r in cur.fetchall():
+                        if r.get("id"):
+                            ids.add(int(r["id"]))
+                        if r.get("teacher_id"):
+                            ids.add(int(r["teacher_id"]))
+
+                if email:
+                    cur.execute(
+                        f"SELECT TEACHER_ID FROM {self.inst_prefix}teacher_info WHERE LOWER(EMAIL_ID) = LOWER(%s)",
+                        (email,),
+                    )
+                    for r in cur.fetchall():
+                        if r.get("TEACHER_ID"):
+                            ids.add(int(r["TEACHER_ID"]))
+
+                if email:
+                    try:
+                        cur.execute(
+                            "SELECT id FROM helpdesk_users WHERE LOWER(email) = LOWER(%s)",
+                            (email,),
+                        )
+                        for r in cur.fetchall():
+                            if r.get("id"):
+                                ids.add(int(r["id"]))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+        return sorted(ids)
+
     def list_tickets(self, viewer, scope="all", filters=None, limit=None, offset=None):
         filters = filters or {}
         sql = self.ticket_query_base()
@@ -2700,11 +2792,23 @@ class DemoDbService(BaseMySQLService):
         params.append(viewer.get("org_id", "2000"))
 
         if scope == "own":
-            sql += " AND t.created_by = %s"
-            params.append(viewer["id"])
+            v_ids = self._resolve_user_ids(viewer)
+            if v_ids:
+                placeholders = ", ".join(["%s"] * len(v_ids))
+                sql += f" AND t.created_by IN ({placeholders})"
+                params.extend(v_ids)
+            else:
+                sql += " AND t.created_by = %s"
+                params.append(viewer["id"])
         elif scope == "assigned":
-            sql += " AND t.assigned_to = %s"
-            params.append(viewer["id"])
+            v_ids = self._resolve_user_ids(viewer)
+            if v_ids:
+                placeholders = ", ".join(["%s"] * len(v_ids))
+                sql += f" AND t.assigned_to IN ({placeholders})"
+                params.extend(v_ids)
+            else:
+                sql += " AND t.assigned_to = %s"
+                params.append(viewer["id"])
         elif scope in ["department", "dept"] or viewer["role"] == "HOD":
             sql += " AND c.department = %s"
             params.append(viewer["department"])
@@ -3292,11 +3396,23 @@ class DemoDbService(BaseMySQLService):
         """
         params = []
         if viewer["role"] == "FACULTY":
-            sql += " AND t.created_by = %s"
-            params.append(viewer["id"])
+            v_ids = self._resolve_user_ids(viewer)
+            if v_ids:
+                placeholders = ", ".join(["%s"] * len(v_ids))
+                sql += f" AND t.created_by IN ({placeholders})"
+                params.extend(v_ids)
+            else:
+                sql += " AND t.created_by = %s"
+                params.append(viewer["id"])
         elif viewer["role"] in ["CA", "ASSIGNEE"]:
-            sql += " AND t.assigned_to = %s"
-            params.append(viewer["id"])
+            v_ids = self._resolve_user_ids(viewer)
+            if v_ids:
+                placeholders = ", ".join(["%s"] * len(v_ids))
+                sql += f" AND t.assigned_to IN ({placeholders})"
+                params.extend(v_ids)
+            else:
+                sql += " AND t.assigned_to = %s"
+                params.append(viewer["id"])
         elif viewer["role"] == "HOD":
             sql += " AND c.department = %s"
             params.append(viewer["department"])
