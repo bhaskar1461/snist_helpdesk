@@ -7,10 +7,13 @@ import logging
 from flask import Blueprint, jsonify, request
 
 from app.helpers import current_user, role_required, safe_int, departments_match, resolve_user_org
+from app.api.chatbot import chatbot_bp, CHATBOT_CACHE
 
 log = logging.getLogger(__name__)
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
+
+__all__ = ["api_bp", "chatbot_bp", "CHATBOT_CACHE"]
 
 
 @api_bp.route("/users/search")
@@ -330,7 +333,9 @@ def api_update_user(user_id):
         updated = demo_db.get_user(user_id)
         return jsonify({"message": "User updated successfully.", "user": updated}), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
+        return jsonify({"error": err_msg}), status_code
     except Exception as exc:
         return jsonify({"error": f"Failed to update user: {exc}"}), 500
 
@@ -358,7 +363,9 @@ def api_delete_user(user_id):
         res = demo_db.delete_user(user_id)
         return jsonify({"message": "User deleted or deactivated successfully.", "result": res}), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
+        return jsonify({"error": err_msg}), status_code
 
 
 # ── CA Category Assignment REST APIs ────────────────────────────────
@@ -404,7 +411,9 @@ def api_add_ca_category(user_id):
         demo_db.create_ca_assignment(category_id, user_id, block=block)
         return jsonify({"message": "Category assigned successfully.", "category_id": category_id, "user_id": user_id}), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
+        return jsonify({"error": err_msg}), status_code
 
 
 @api_bp.route("/users/<int:user_id>/categories/<int:category_id>", methods=["DELETE"])
@@ -423,7 +432,9 @@ def api_remove_ca_category(user_id, category_id):
         demo_db.remove_ca_from_category(category_id, user_id)
         return jsonify({"message": "Category unassigned successfully."}), 200
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
+        return jsonify({"error": err_msg}), status_code
 
 
 @api_bp.route("/users/<int:user_id>/categories", methods=["PUT"])
@@ -500,6 +511,13 @@ def api_update_ticket_status(ticket_id):
     from app import get_demo_db
     demo_db = get_demo_db()
     user = current_user()
+
+    ticket = demo_db.get_ticket(ticket_id)
+    if not ticket:
+        return jsonify({"error": "Ticket not found."}), 404
+    if ticket.get("org_id") and user.get("org_id") and str(ticket.get("org_id")) != str(user.get("org_id")):
+        return jsonify({"error": "Access denied: Ticket belongs to a different organization."}), 403
+
     data = request.get_json(silent=True) or {}
     raw_status = (data.get("status") or "").strip()
     remarks = (data.get("remarks") or "").strip()
@@ -534,5 +552,7 @@ def api_update_ticket_status(ticket_id):
     except PermissionError as exc:
         return jsonify({"error": str(exc) or "Forbidden: Access denied."}), 403
     except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
+        return jsonify({"error": err_msg}), status_code
 

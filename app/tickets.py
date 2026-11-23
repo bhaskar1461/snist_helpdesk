@@ -49,6 +49,12 @@ def create_ticket_for_role():
         description = request.form.get("description", "").strip()
         location_id = safe_int(request.form.get("location_id", "0")) or None
         block = request.form.get("block", "").strip() or None
+        if block and block.lower() in ("campus", "general", "all blocks", "all", "snist", "main campus", "n/a", "none"):
+            block = None
+        room_no = request.form.get("room_no", "").strip() or None
+        if room_no and f"Room {room_no}" not in description and f"room {room_no}" not in description.lower():
+            loc_tag = f"Location: {block} - Room {room_no}" if block else f"Room: {room_no}"
+            description = f"{description}\n{loc_tag}".strip()
         if not category_id:
             flash("Category is required.", "error")
             return redirect(url_for("tickets.create_ticket_for_role"))
@@ -96,6 +102,9 @@ def create_ticket_for_role():
                                   submission_key=submission_key, block=block)
             flash("Ticket created and auto-assigned to the mapped Assignee.", "success")
             return redirect(url_for(route_for_role(user["role"])))
+        except ValueError as e:
+            flash(f"Ticket creation failed: {e}", "error")
+            return redirect(url_for("tickets.create_ticket_for_role"))
         except Exception as e:
             flash(f"Ticket creation failed: {e}", "error")
             return redirect(url_for("tickets.create_ticket_for_role"))
@@ -147,9 +156,12 @@ def ticket_detail(ticket_id):
         allowed = True
     elif assigned_email and assigned_email == user_email:
         allowed = True
-    if not allowed or ticket.get("org_id") != user.get("org_id"):
+    if ticket.get("org_id") and user.get("org_id") and str(ticket.get("org_id")) != str(user.get("org_id")):
+        from flask import abort
+        abort(403)
+    if not allowed:
         flash("You do not have access to this ticket.", "error")
-        return redirect(url_for("dashboards.user_dashboard" if user["role"] == "FACULTY" else "tickets.authority_tickets"))
+        return redirect(url_for("dashboards.user_dashboard" if user["role"] == "FACULTY" else "tickets.authority_tickets")), 403
 
     activity = demo_db.list_ticket_activity(ticket_id)
     assigned_email = ticket.get("assigned_to_email") or ""
@@ -195,8 +207,20 @@ def authority_update_status(ticket_id):
     from app import get_demo_db
     demo_db = get_demo_db()
     user = current_user()
-    
+
+    ticket = demo_db.get_ticket(ticket_id)
     is_json_req = request.is_json or (request.headers.get("Content-Type") and "application/json" in request.headers.get("Content-Type"))
+    if not ticket:
+        if is_json_req:
+            return jsonify({"error": "Ticket not found."}), 404
+        from flask import abort
+        abort(404)
+    if ticket.get("org_id") and user.get("org_id") and str(ticket.get("org_id")) != str(user.get("org_id")):
+        if is_json_req:
+            return jsonify({"error": "Access denied: Ticket belongs to a different organization."}), 403
+        from flask import abort
+        abort(403)
+    
     if is_json_req:
         data = request.get_json(silent=True) or {}
         raw_status = (data.get("status") or "").strip()
@@ -274,9 +298,12 @@ def authority_update_status(ticket_id):
         flash("You do not have access to that page.", "error")
         return redirect(url_for(route_for_role(user["role"])))
     except ValueError as exc:
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
         if is_json_req:
-            return jsonify({"error": str(exc)}), 400
-        flash(str(exc), "error")
+            return jsonify({"error": err_msg}), status_code
+        flash(err_msg, "error")
+        return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
     if is_json_req:
         return jsonify({"message": "Ticket updated successfully.", "status": status}), 200
     return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
@@ -321,20 +348,43 @@ def download_attachment(ticket_id: int, filename: str):
 @tickets_bp.route("/tickets/<int:ticket_id>/reopen", methods=["POST"])
 @role_required("FACULTY", "ASSIGNEE", "CA", "HOD", "ADMIN", "SUPER_ADMIN")
 def reopen_ticket(ticket_id):
+    from flask import abort
     from app import get_demo_db
     demo_db = get_demo_db()
     user = current_user()
-    remarks = request.form.get("remarks", "").strip()
+    ticket = demo_db.get_ticket(ticket_id)
+    if not ticket:
+        abort(404)
+    if ticket.get("org_id") and user.get("org_id") and str(ticket.get("org_id")) != str(user.get("org_id")):
+        abort(403)
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        remarks = (data.get("remarks") or "").strip()
+    else:
+        remarks = request.form.get("remarks", "").strip()
     if not remarks:
+        if request.is_json:
+            return jsonify({"error": "Please provide a reason for reopening."}), 400
         flash("Please provide a reason for reopening.", "error")
         return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
     try:
         demo_db.update_ticket_status(ticket_id, actor=user, status="REOPENED", remarks=remarks)
+        if request.is_json:
+            return jsonify({"message": "Ticket has been reopened.", "status": "REOPENED"}), 200
         flash("Ticket has been reopened.", "success")
+        return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
     except PermissionError as exc:
+        if request.is_json:
+            return jsonify({"error": str(exc)}), 403
         flash(str(exc), "error")
+        return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
     except ValueError as exc:
-        flash(str(exc), "error")
+        err_msg = str(exc)
+        status_code = 409 if ("reopen" in err_msg.lower() or "no longer in a reopenable state" in err_msg.lower() or "conflict" in err_msg.lower()) else 400
+        if request.is_json:
+            return jsonify({"error": err_msg}), status_code
+        flash(err_msg, "error")
+        return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
     return redirect(url_for("tickets.ticket_detail", ticket_id=ticket_id))
 
 
@@ -342,9 +392,15 @@ def reopen_ticket(ticket_id):
 @role_required("ASSIGNEE", "CA", "HOD", "ADMIN", "SUPER_ADMIN")
 def add_ticket_note(ticket_id):
     """Add an internal note to a ticket."""
+    from flask import abort
     from app import get_demo_db
     demo_db = get_demo_db()
     user = current_user()
+    ticket = demo_db.get_ticket(ticket_id)
+    if not ticket:
+        abort(404)
+    if ticket.get("org_id") and user.get("org_id") and str(ticket.get("org_id")) != str(user.get("org_id")):
+        abort(403)
     note_text = request.form.get("note", "").strip()
     is_internal = request.form.get("is_internal", "1") == "1"
     if not note_text:

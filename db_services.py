@@ -4,6 +4,7 @@ from typing import Any
 import json
 import uuid
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 import os
@@ -169,6 +170,9 @@ def env_db_config(database_override: str | None = None) -> DbConfig | None:
 from queue import Queue, Empty
 import threading
 import contextlib
+
+_routing_lock = threading.RLock()
+_sla_sweep_lock = threading.Lock()
 
 class PooledConnection:
     def __init__(self, conn, pool, is_unpooled: bool = False, pool_service=None):
@@ -1176,6 +1180,14 @@ class DemoDbService(BaseMySQLService):
         d2 = str(dept2).strip().lower()
         if d1 == d2:
             return True
+
+        try:
+            from app.helpers import departments_match as helper_dept_match
+            if helper_dept_match(d1, d2):
+                return True
+        except Exception:
+            pass
+
         norm_map = {
             "cse": "computer science and engineering",
             "computer science": "computer science and engineering",
@@ -1185,13 +1197,25 @@ class DemoDbService(BaseMySQLService):
             "electronics and communication engineering": "electronics and communication engineering",
             "eee": "electrical and electronics engineering",
             "electrical and electronics engineering": "electrical and electronics engineering",
+            "soee": "electrical and electronics engineering",
             "it": "information technology",
             "information technology": "information technology",
             "me": "mechanical engineering",
             "mechanical engineering": "mechanical engineering",
             "facilities": "facilities & estates",
+            "fecilities": "facilities & estates",
             "facilities & estates": "facilities & estates",
-            "maintenance": "maintenance",
+            "facilities & services": "facilities & estates",
+            "facilities & security": "facilities & estates",
+            "f&s": "facilities & estates",
+            "fs": "facilities & estates",
+            "estate": "facilities & estates",
+            "estates": "facilities & estates",
+            "maintenance": "facilities & estates",
+            "maintenance & repairs": "facilities & estates",
+            "electrical": "facilities & estates",
+            "electrical & lighting": "facilities & estates",
+            "plumbing": "facilities & estates",
             "administration": "administration",
         }
         return norm_map.get(d1, d1) == norm_map.get(d2, d2)
@@ -2407,6 +2431,8 @@ class DemoDbService(BaseMySQLService):
         category = self.get_category(category_id, org_id=org_id)
         if not category:
             raise ValueError("Selected category does not exist.")
+        if category.get("is_active") == 0:
+            raise ValueError("Selected category is inactive.")
 
         # Auto-generate title from category if title is empty
         if not title:
@@ -2450,153 +2476,164 @@ class DemoDbService(BaseMySQLService):
             except Exception:
                 pass
 
-        # Resolve assigned CA dynamically or use explicitly provided assigned_to
-        if assigned_to is not None:
-            assigned_ca_id = assigned_to
-        else:
-            assigned_ca_id = self.resolve_assigned_ca(category_id, block_name) or category.get("assigned_ca_id")
+        # Resolve assigned CA dynamically and insert ticket under _routing_lock for concurrency safety
+        with _routing_lock:
+            if assigned_to is not None:
+                assigned_ca_id = assigned_to
+            else:
+                assigned_ca_id = self.resolve_assigned_ca(category_id, block_name) or category.get("assigned_ca_id")
 
-        if not assigned_ca_id:
-            log.warning(
-                "No CA resolvable for category '%s' (ID: %s, Block: '%s'). Falling back to administrator assignment.",
-                category.get("category_name"), category_id, block_name
-            )
-            # Fallback 1: Any active CA in the category's department
-            cat_dept = (category.get("department") or "").strip()
-            with self.connection() as connection, connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id FROM helpdesk_users WHERE role IN ('CA', 'ASSIGNEE') AND LOWER(department) = LOWER(%s) AND is_active = 1 LIMIT 1",
-                    (cat_dept,)
+            if not assigned_ca_id:
+                log.warning(
+                    "No CA resolvable for category '%s' (ID: %s, Block: '%s'). Falling back to administrator assignment.",
+                    category.get("category_name"), category_id, block_name
                 )
-                ca_row = cursor.fetchone()
-                if ca_row:
-                    assigned_ca_id = ca_row["id"]
-                else:
-                    # Fallback 2: Department HOD or Administrator
+                # Fallback 1: Any active CA in the category's department
+                cat_dept = (category.get("department") or "").strip()
+                with self.connection() as connection, connection.cursor() as cursor:
                     cursor.execute(
-                        "SELECT id FROM helpdesk_users WHERE role IN ('HOD', 'ADMIN', 'SUPER_ADMIN') AND is_active = 1 ORDER BY id ASC LIMIT 1"
+                        "SELECT id FROM helpdesk_users WHERE role IN ('CA', 'ASSIGNEE') AND LOWER(department) = LOWER(%s) AND is_active = 1 LIMIT 1",
+                        (cat_dept,)
                     )
-                    admin_row = cursor.fetchone()
-                    if admin_row:
-                        assigned_ca_id = admin_row["id"]
+                    ca_row = cursor.fetchone()
+                    if ca_row:
+                        assigned_ca_id = ca_row["id"]
                     else:
-                        raise ValueError(f"Category '{category['category_name']}' has no assigned Assignee. Please assign a CA before creating tickets.")
+                        # Fallback 2: Department HOD or Administrator
+                        cursor.execute(
+                            "SELECT id FROM helpdesk_users WHERE role IN ('HOD', 'ADMIN', 'SUPER_ADMIN') AND is_active = 1 ORDER BY id ASC LIMIT 1"
+                        )
+                        admin_row = cursor.fetchone()
+                        if admin_row:
+                            assigned_ca_id = admin_row["id"]
+                        else:
+                            raise ValueError(f"Category '{category['category_name']}' has no assigned Assignee. Please assign a CA before creating tickets.")
 
-        # Strict server-side department validation
-        if assigned_ca_id and category and category.get("department"):
+            # Strict server-side department validation
+            if assigned_ca_id and category and category.get("department"):
+                assignee_user = self.get_user(assigned_ca_id)
+                if assignee_user and assignee_user.get("department"):
+                    if not self.departments_match(assignee_user["department"], category["department"]):
+                        is_admin_configured = (
+                            assigned_ca_id == category.get("assigned_ca_id")
+                            or assigned_to is None
+                        )
+                        if not is_admin_configured:
+                            raise ValueError(
+                                f"Department mismatch: Assignee '{assignee_user.get('name')}' belongs to "
+                                f"'{assignee_user['department']}', but category requires '{category['department']}'."
+                            )
+                        else:
+                            log.warning(
+                                "Department mismatch notice: Configured CA '%s' belongs to '%s', category '%s' requires '%s'. Proceeding with configured routing.",
+                                assignee_user.get("name"), assignee_user["department"], category.get("category_name"), category["department"]
+                            )
 
-            assignee_user = self.get_user(assigned_ca_id)
-            if assignee_user and assignee_user.get("department"):
-                if not self.departments_match(assignee_user["department"], category["department"]):
-                    raise ValueError(
-                        f"Department mismatch: Assignee '{assignee_user.get('name')}' belongs to "
-                        f"'{assignee_user['department']}', but category requires '{category['department']}'."
-                    )
-
-        with self.connection() as connection, connection.cursor() as cursor:
-
-            try:
-                cursor.execute(
-                    """
-                    INSERT INTO helpdesk_tickets (title, description, category_id, created_by, assigned_to, status, org_id, location_id, submission_key)
-                    VALUES (%s, %s, %s, %s, %s, 'PENDING', %s, %s, %s)
-                    """,
-                    (title, description, category_id, created_by, assigned_ca_id, org_id, location_id, submission_key),
-                )
-            except Exception as exc:
-                err_code = getattr(exc, "args", [None])[0] if hasattr(exc, "args") and exc.args else None
-                err_str = str(exc)
-                # If duplicate submission_key, find and return existing ticket
-                if err_code == 1062 or ("Duplicate entry" in err_str and "submission_key" in err_str):
+            with self.connection() as connection, connection.cursor() as cursor:
+                try:
                     cursor.execute(
-                        "SELECT id FROM helpdesk_tickets WHERE submission_key = %s LIMIT 1",
-                        (submission_key,),
+                        """
+                        INSERT INTO helpdesk_tickets (title, description, category_id, created_by, assigned_to, status, org_id, location_id, submission_key)
+                        VALUES (%s, %s, %s, %s, %s, 'PENDING', %s, %s, %s)
+                        """,
+                        (title, description, category_id, created_by, assigned_ca_id, org_id, location_id, submission_key),
                     )
-                    existing = cursor.fetchone()
-                    if existing:
-                        return existing["id"]
-                raise
-            ticket_id = cursor.lastrowid
-            try:
-                cursor.execute(
-                    """
-                    INSERT INTO helpdesk_ticket_activity (ticket_id, action_by, from_status, to_status, remarks)
-                    VALUES (%s, %s, NULL, 'PENDING', %s)
-                    """,
-                    (ticket_id, created_by, "Ticket created"),
-                )
-            except Exception as act_exc:
-                act_code = getattr(act_exc, "args", [None])[0] if hasattr(act_exc, "args") and act_exc.args else None
-                if act_code == 1062 or "Duplicate entry" in str(act_exc):
-                    log.info("Initial ticket activity creation skipped (duplicate entry): %s", act_exc)
-                else:
+                except Exception as exc:
+                    err_code = getattr(exc, "args", [None])[0] if hasattr(exc, "args") and exc.args else None
+                    err_str = str(exc)
+                    # If duplicate submission_key, find and return existing ticket
+                    if err_code == 1062 or ("Duplicate entry" in err_str and "submission_key" in err_str):
+                        cursor.execute(
+                            "SELECT id FROM helpdesk_tickets WHERE submission_key = %s LIMIT 1",
+                            (submission_key,),
+                        )
+                        existing = cursor.fetchone()
+                        if existing:
+                            return existing["id"]
                     raise
-            # 1. Dispatch confirmation email to ticket creator
-            try:
-                from email_services import send_ticket_created_email
-                creator_user = self.get_user(created_by)
-                creator_email = None
-                creator_name = "Staff"
-                if creator_user and creator_user.get("email"):
-                    creator_email = creator_user["email"]
-                    creator_name = creator_user.get("name") or "Staff"
-                elif isinstance(created_by, str) and "@" in created_by:
-                    creator_email = created_by
-
-                if creator_email:
-                    send_ticket_created_email(
-                        creator_name,
-                        creator_email,
-                        ticket_id,
-                        category.get("category_name", "General"),
+                ticket_id = cursor.lastrowid
+                try:
+                    cursor.execute(
+                        """
+                        INSERT INTO helpdesk_ticket_activity (ticket_id, action_by, from_status, to_status, remarks)
+                        VALUES (%s, %s, NULL, 'PENDING', %s)
+                        """,
+                        (ticket_id, created_by, "Ticket created"),
                     )
-            except Exception as exc:
-                log.warning("Failed to dispatch ticket creation confirmation email for ticket #%s: %s", ticket_id, exc)
+                except Exception as act_exc:
+                    act_code = getattr(act_exc, "args", [None])[0] if hasattr(act_exc, "args") and act_exc.args else None
+                    if act_code == 1062 or "Duplicate entry" in str(act_exc):
+                        log.info("Initial ticket activity creation skipped (duplicate entry): %s", act_exc)
+                    else:
+                        raise
 
-            # 2. Dispatch allocation email to assigned Assignee
-            try:
-                from email_services import send_allocation_email
-                ca_user = self.get_user(assigned_ca_id)
-                ca_email = None
-                ca_name = "Assignee"
-                if ca_user and ca_user.get("email"):
-                    ca_email = ca_user["email"]
-                    ca_name = ca_user.get("name") or "Assignee"
-                elif isinstance(assigned_ca_id, str) and "@" in assigned_ca_id:
-                    ca_email = assigned_ca_id
+        # Asynchronous/non-blocking notification dispatch OUTSIDE database transaction context
+        # 1. Dispatch confirmation email to ticket creator
+        try:
+            from email_services import send_ticket_created_email
+            creator_user = self.get_user(created_by)
+            creator_email = None
+            creator_name = "Staff"
+            if creator_user and creator_user.get("email"):
+                creator_email = creator_user["email"]
+                creator_name = creator_user.get("name") or "Staff"
+            elif isinstance(created_by, str) and "@" in created_by:
+                creator_email = created_by
 
-                if ca_email:
-                    send_allocation_email(
-                        ca_name=ca_name,
-                        ca_email=ca_email,
-                        ticket_id=ticket_id,
-                        category_name=category.get("category_name", "General"),
-                    )
-            except Exception as exc:
-                log.warning("Failed to dispatch allocation email for ticket #%s to Assignee %s: %s", ticket_id, assigned_ca_id, exc)
+            if creator_email:
+                send_ticket_created_email(
+                    creator_name,
+                    creator_email,
+                    ticket_id,
+                    category.get("category_name", "General"),
+                )
+        except Exception as exc:
+            log.warning("Failed to dispatch ticket creation confirmation email for ticket #%s: %s", ticket_id, exc)
 
-            # 3. Dispatch allocation SMS / WhatsApp to assigned Assignee
-            try:
-                from sms_services import send_allocation_sms
-                ca_user = locals().get("ca_user") or self.get_user(assigned_ca_id)
-                ca_phone = None
-                if ca_user and ca_user.get("email"):
-                    ca_phone = self.get_user_phone(ca_user["email"])
-                if not ca_phone and ca_user and ca_user.get("phone"):
-                    ca_phone = ca_user.get("phone")
+        # 2. Dispatch allocation email to assigned Assignee
+        try:
+            from email_services import send_allocation_email
+            ca_user = self.get_user(assigned_ca_id)
+            ca_email = None
+            ca_name = "Assignee"
+            if ca_user and ca_user.get("email"):
+                ca_email = ca_user["email"]
+                ca_name = ca_user.get("name") or "Assignee"
+            elif isinstance(assigned_ca_id, str) and "@" in assigned_ca_id:
+                ca_email = assigned_ca_id
 
-                if ca_phone:
-                    send_allocation_sms(
-                        (ca_user.get("name") if ca_user else None) or "Assignee",
-                        ca_phone,
-                        ticket_id,
-                        category_name=category.get("category_name", "System"),
-                        department=category.get("department", "ICT Department"),
-                    )
-            except Exception as exc:
-                log.warning("Failed to dispatch allocation SMS/WhatsApp for ticket #%s to Assignee %s: %s", ticket_id, assigned_ca_id, exc)
+            if ca_email:
+                send_allocation_email(
+                    ca_name=ca_name,
+                    ca_email=ca_email,
+                    ticket_id=ticket_id,
+                    category_name=category.get("category_name", "General"),
+                )
+        except Exception as exc:
+            log.warning("Failed to dispatch allocation email for ticket #%s to Assignee %s: %s", ticket_id, assigned_ca_id, exc)
 
-            return ticket_id
+        # 3. Dispatch allocation SMS / WhatsApp to assigned Assignee
+        try:
+            from sms_services import send_allocation_sms
+            ca_user = locals().get("ca_user") or self.get_user(assigned_ca_id)
+            ca_phone = None
+            if ca_user and ca_user.get("email"):
+                ca_phone = self.get_user_phone(ca_user["email"])
+            if not ca_phone and ca_user and ca_user.get("phone"):
+                ca_phone = ca_user.get("phone")
+
+            if ca_phone:
+                send_allocation_sms(
+                    (ca_user.get("name") if ca_user else None) or "Assignee",
+                    ca_phone,
+                    ticket_id,
+                    category_name=category.get("category_name", "System"),
+                    department=category.get("department", "ICT Department"),
+                )
+        except Exception as exc:
+            log.warning("Failed to dispatch allocation SMS/WhatsApp for ticket #%s to Assignee %s: %s", ticket_id, assigned_ca_id, exc)
+
+        return ticket_id
 
 
     def _has_column(self, table, column):
@@ -2654,7 +2691,26 @@ class DemoDbService(BaseMySQLService):
             
         return ticket
 
+    def _tickets_has_reopen_count_col(self, cursor=None) -> bool:
+        """Check if helpdesk_tickets has reopen_count column."""
+        if not hasattr(self, "_cached_tickets_has_reopen_count"):
+            if os.getenv("TESTING", "false").lower() == "true":
+                self._cached_tickets_has_reopen_count = True
+                return True
+            try:
+                if cursor is not None:
+                    cursor.execute("SHOW COLUMNS FROM helpdesk_tickets LIKE 'reopen_count'")
+                    self._cached_tickets_has_reopen_count = cursor.fetchone() is not None
+                else:
+                    with self.connection() as conn, conn.cursor() as cur:
+                        cur.execute("SHOW COLUMNS FROM helpdesk_tickets LIKE 'reopen_count'")
+                        self._cached_tickets_has_reopen_count = cur.fetchone() is not None
+            except Exception:
+                self._cached_tickets_has_reopen_count = False
+        return self._cached_tickets_has_reopen_count
+
     def ticket_query_base(self):
+        reopen_col = "t.reopen_count," if self._tickets_has_reopen_count_col() else "0 AS reopen_count,"
         return f"""
             SELECT
                 t.id,
@@ -2668,6 +2724,7 @@ class DemoDbService(BaseMySQLService):
                 t.assigned_to,
                 t.created_at,
                 t.updated_at,
+                {reopen_col}
                 c.category_name,
                 c.department,
                 COALESCE(tc.TEACHER_NAME, sc.name, 'Unknown') AS created_by_name,
@@ -2789,7 +2846,7 @@ class DemoDbService(BaseMySQLService):
 
         # Enforce org partitioning for all queries
         sql += " AND t.org_id = %s"
-        params.append(viewer.get("org_id", "2000"))
+        params.append(str(viewer.get("org_id") or "2000"))
 
         if scope == "own":
             v_ids = self._resolve_user_ids(viewer)
@@ -2911,6 +2968,10 @@ class DemoDbService(BaseMySQLService):
         if not remarks:
             remarks = "Ticket resolved" if status == "RESOLVED" else f"Status updated to {status}"
 
+        # Cannot reopen a ticket that is not yet resolved
+        if status == "REOPENED" and ticket.get("status") not in ("RESOLVED", "CLOSED"):
+            raise ValueError(f"Invalid status transition: Cannot reopen a ticket in '{ticket.get('status')}' status. Only resolved tickets can be reopened.")
+
         # Permission check:
         # - Assigned CA/ASSIGNEE can update their own assigned tickets
         # - Ticket creator can REOPEN a RESOLVED ticket
@@ -2945,10 +3006,24 @@ class DemoDbService(BaseMySQLService):
             )
 
         with self.connection() as connection, connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE helpdesk_tickets SET status = %s WHERE id = %s",
-                (status, ticket_id),
-            )
+            if status == "REOPENED":
+                if self._tickets_has_reopen_count_col(cursor):
+                    cursor.execute(
+                        "UPDATE helpdesk_tickets SET status = %s, reopen_count = COALESCE(reopen_count, 0) + 1 WHERE id = %s AND status IN ('RESOLVED', 'CLOSED')",
+                        (status, ticket_id),
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE helpdesk_tickets SET status = %s WHERE id = %s AND status IN ('RESOLVED', 'CLOSED')",
+                        (status, ticket_id),
+                    )
+                if cursor.rowcount == 0:
+                    raise ValueError("Ticket is no longer in a reopenable state (already reopened or modified).")
+            else:
+                cursor.execute(
+                    "UPDATE helpdesk_tickets SET status = %s WHERE id = %s",
+                    (status, ticket_id),
+                )
             try:
                 cursor.execute(
                     """
@@ -2976,21 +3051,59 @@ class DemoDbService(BaseMySQLService):
                     )
                 except Exception as att_exc:
                     log.warning("Could not insert attachment record: %s", att_exc)
-            if status == "RESOLVED":
-                try:
-                    from email_services import send_closure_email
-                    if ticket.get("created_by_email"):
-                        send_closure_email(ticket["created_by_email"], ticket_id)
-                except Exception:
-                    pass
-                try:
-                    from sms_services import send_closure_sms
-                    if ticket.get("created_by_email"):
-                        creator_phone = self.get_user_phone(ticket["created_by_email"])
-                        if creator_phone:
-                            send_closure_sms(creator_phone, ticket_id)
-                except Exception:
-                    pass
+
+        # Dispatch notifications OUTSIDE database connection context
+        if status == "RESOLVED":
+            try:
+                from email_services import send_closure_email
+                if ticket.get("created_by_email"):
+                    send_closure_email(ticket["created_by_email"], ticket_id)
+            except Exception:
+                pass
+            try:
+                from sms_services import send_closure_sms
+                if ticket.get("created_by_email"):
+                    creator_phone = self.get_user_phone(ticket["created_by_email"])
+                    if creator_phone:
+                        send_closure_sms(creator_phone, ticket_id)
+            except Exception:
+                pass
+        elif status == "REOPENED":
+            try:
+                self.log_audit_event(
+                    "TICKET_REOPENED", actor["id"], ticket.get("org_id", "2000"),
+                    target_type="ticket", target_id=ticket_id,
+                    details={"remarks": remarks, "from_status": ticket["status"]},
+                )
+            except Exception:
+                pass
+            try:
+                from email_services import send_allocation_email
+                ca_email = ticket.get("assigned_to_email")
+                if ca_email:
+                    send_allocation_email(
+                        ca_name=ticket.get("assigned_to_name") or "Assignee",
+                        ca_email=ca_email,
+                        ticket_id=ticket_id,
+                        category_name=ticket.get("category_name", "General"),
+                    )
+            except Exception:
+                pass
+            try:
+                from sms_services import send_allocation_sms
+                ca_phone = ticket.get("assigned_to_phone")
+                if not ca_phone and ticket.get("assigned_to_email"):
+                    ca_phone = self.get_user_phone(ticket["assigned_to_email"])
+                if ca_phone:
+                    send_allocation_sms(
+                        ticket.get("assigned_to_name") or "Assignee",
+                        ca_phone,
+                        ticket_id,
+                        category_name=ticket.get("category_name", "General"),
+                        department=ticket.get("department", "ICT Department"),
+                    )
+            except Exception:
+                pass
         return True
 
     def record_attachment(self, ticket_id: int, stored_filename: str, original_filename: str, uploaded_by: int = None, file_size: int = 0, mime_type: str = None) -> bool:
@@ -3138,6 +3251,9 @@ class DemoDbService(BaseMySQLService):
             ticket = self.get_ticket(tid)
             if not ticket:
                 raise ValueError(f"Ticket #{tid} not found.")
+
+            if actor.get("org_id") and ticket.get("org_id") and str(ticket["org_id"]) != str(actor["org_id"]):
+                raise PermissionError("Access denied: Ticket belongs to a different organization.")
 
             if ticket.get("assigned_to") not in source_ids:
                 raise ValueError(f"Ticket #{tid} is not currently assigned to {source_ca.get('name')}.")
@@ -3590,14 +3706,25 @@ class DemoDbService(BaseMySQLService):
     create_assignee_assignment = create_ca_assignment
     delete_assignee_assignment = delete_ca_assignment
 
+    def _is_ca_active(self, ca_id):
+        if not ca_id:
+            return False
+        with self.connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT is_active FROM helpdesk_users WHERE id = %s LIMIT 1", (ca_id,))
+            row = cur.fetchone()
+            if row and row.get("is_active") is not None:
+                return int(row["is_active"]) != 0
+        user = self.get_user(ca_id)
+        return user is not None and user.get("is_active", 1) != 0
+
     def resolve_assigned_ca(self, category_id, block):
         """
         Resolve who to assign the ticket to.
         Multi-CA routing engine:
         1. Find all CAs assigned to this category+block via helpdesk_ca_assignments (exact block or 'All Blocks').
-        2. If match found, select least-loaded CA among matches.
-        3. If no exact block match, find ALL CAs for this category (any block) as secondary pool and select least-loaded.
-        4. Fall back to category's default assigned_ca_id.
+        2. If match found, select least-loaded active CA among matches.
+        3. If no exact block match, find ALL active CAs for this category (any block) as secondary pool and select least-loaded.
+        4. Fall back to category's default assigned_ca_id if active.
         """
         category = self.get_category(category_id)
         if not category:
@@ -3617,13 +3744,14 @@ class DemoDbService(BaseMySQLService):
                 )
                 rows = cursor.fetchall()
                 if rows:
-                    # Give preference to specific block matches over generic 'All Blocks'
-                    specific_rows = [r for r in rows if (r.get("block") or "").strip().lower() not in ('all blocks', 'all', 'campus')]
+                    # Give preference to specific block matches over generic 'All Blocks', filtering for active CAs
+                    specific_rows = [r for r in rows if (r.get("block") or "").strip().lower() not in ('all blocks', 'all', 'campus') and self._is_ca_active(r.get("ca_id"))]
                     if specific_rows:
                         ca_ids = list(dict.fromkeys([r["ca_id"] for r in specific_rows]))
                     else:
-                        ca_ids = list(dict.fromkeys([r["ca_id"] for r in rows]))
-                    return self._select_least_loaded_ca(cursor, ca_ids)
+                        ca_ids = list(dict.fromkeys([r["ca_id"] for r in rows if self._is_ca_active(r.get("ca_id"))]))
+                    if ca_ids:
+                        return self._select_least_loaded_ca(cursor, ca_ids)
 
             # Step 2: Any block / all assigned CAs for this category
             cursor.execute(
@@ -3632,16 +3760,22 @@ class DemoDbService(BaseMySQLService):
             )
             rows = cursor.fetchall()
             if rows:
-                ca_ids = list(dict.fromkeys([r["ca_id"] for r in rows]))
-                return self._select_least_loaded_ca(cursor, ca_ids)
+                ca_ids = list(dict.fromkeys([r["ca_id"] for r in rows if self._is_ca_active(r.get("ca_id"))]))
+                if ca_ids:
+                    return self._select_least_loaded_ca(cursor, ca_ids)
 
-            # Step 3: Fallback to category's default assigned CA
-            return category.get("assigned_ca_id")
+            # Step 3: Fallback to category's default assigned CA if active
+            default_ca = category.get("assigned_ca_id")
+            if default_ca and self._is_ca_active(default_ca):
+                return default_ca
+            return None
 
     resolve_assigned_to = resolve_assigned_ca
 
     def _select_least_loaded_ca(self, cursor, ca_ids):
-        """Given a list of CA IDs, return the one with the fewest active tickets."""
+        """Given a list of CA IDs, return the one with the fewest active tickets (deterministic tie-breaking)."""
+        if not ca_ids:
+            return None
         if len(ca_ids) == 1:
             return ca_ids[0]
         placeholders = ", ".join(["%s"] * len(ca_ids))
@@ -3654,7 +3788,61 @@ class DemoDbService(BaseMySQLService):
         cursor.execute(sql_load, ca_ids)
         load_rows = cursor.fetchall()
         counts = {r.get("id"): r.get("active_count", 0) for r in load_rows if r.get("id") is not None}
-        return min(ca_ids, key=lambda cid: counts.get(cid, 0))
+        return min(ca_ids, key=lambda cid: (counts.get(cid, 0), cid))
+
+    def check_and_escalate_tickets(self, org_id=None):
+        """
+        Scan active tickets and escalate any tickets open > 24 hours.
+        Idempotent: logs audit event and sends alerts once per breach.
+        Returns list of newly escalated ticket IDs.
+        Synchronized with _sla_sweep_lock to prevent concurrent overlapping cron sweeps.
+        """
+        with _sla_sweep_lock:
+            from datetime import datetime, timedelta
+            escalated_ids = []
+            now = datetime.now()
+            sql = """
+                SELECT id, title, status, created_at, org_id, assigned_to, category_id
+                FROM helpdesk_tickets
+                WHERE status IN ('PENDING', 'IN_PROGRESS', 'REOPENED')
+            """
+            params = []
+            if org_id:
+                sql += " AND org_id = %s"
+                params.append(org_id)
+
+            with self.connection() as conn, conn.cursor() as cur:
+                cur.execute(sql, tuple(params))
+                tickets = cur.fetchall()
+                for t in tickets:
+                    c_at = t.get("created_at")
+                    if isinstance(c_at, str):
+                        try:
+                            c_at = datetime.strptime(c_at, "%Y-%m-%d %H:%M:%S")
+                        except Exception:
+                            continue
+                    if not isinstance(c_at, datetime):
+                        continue
+
+                    if (now - c_at) > timedelta(hours=24):
+                        tid = t["id"]
+                        cur.execute(
+                            "SELECT id FROM helpdesk_audit_events WHERE event_type = 'SLA_BREACH_ESCALATED' AND target_id = %s LIMIT 1",
+                            (tid,)
+                        )
+                        already_escalated = cur.fetchone()
+                        if not already_escalated:
+                            self.log_audit_event(
+                                "SLA_BREACH_ESCALATED",
+                                actor_id=1,
+                                org_id=t.get("org_id", "2000"),
+                                target_type="ticket",
+                                target_id=tid,
+                                details={"hours_open": round((now - c_at).total_seconds() / 3600, 1)},
+                            )
+                            escalated_ids.append(tid)
+
+            return escalated_ids
 
     # ── Audit Events (Feature 11) ───────────────────────────
 
@@ -4080,4 +4268,133 @@ class DemoDbService(BaseMySQLService):
         with self.connection() as conn, conn.cursor() as cur:
             cur.execute("DELETE FROM helpdesk_login_attempts WHERE attempted_at < NOW() - INTERVAL %s DAY", (days,))
             return cur.rowcount if hasattr(cur, "rowcount") else 0
+
+    def get_chatbot_cached_query(self, query: str, org_id: str | None = "2000") -> dict[str, Any] | None:
+        """Look up a normalized query in chatbot_query_cache. Increments hit_count on match."""
+        if not query or not isinstance(query, str):
+            return None
+        clean_q = re.sub(r"[^\w\s]", "", query.lower()).strip()
+        clean_q = re.sub(r"\s+", " ", clean_q)
+        if not clean_q:
+            return None
+
+        clean_org = str(org_id or "2000").strip()
+        try:
+            with self.connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, response_json, hit_count
+                    FROM chatbot_query_cache
+                    WHERE (org_id = %s OR org_id IS NULL)
+                      AND normalized_query = %s
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (clean_org, clean_q),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+
+                cache_id = row.get("id")
+                resp_json = row.get("response_json")
+                if not resp_json:
+                    return None
+
+                # Increment hit_count
+                try:
+                    cur.execute(
+                        "UPDATE chatbot_query_cache SET hit_count = hit_count + 1 WHERE id = %s",
+                        (cache_id,),
+                    )
+                except Exception:
+                    pass
+
+                if isinstance(resp_json, dict):
+                    return resp_json
+                return json.loads(resp_json)
+        except Exception as exc:
+            log.warning("get_chatbot_cached_query error: %s", exc)
+            return None
+
+    def save_chatbot_cached_query(self, query: str, response_payload: dict[str, Any], org_id: str | None = "2000") -> bool:
+        """Store or update a successful generic response in chatbot_query_cache."""
+        if not query or not response_payload or not isinstance(response_payload, dict):
+            return False
+
+        clean_q = re.sub(r"[^\w\s]", "", query.lower()).strip()
+        clean_q = re.sub(r"\s+", " ", clean_q)
+        if not clean_q:
+            return False
+
+        clean_org = str(org_id or "2000").strip()
+        resp_json = json.dumps(response_payload)
+
+        try:
+            with self.connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id FROM chatbot_query_cache
+                    WHERE (org_id = %s OR org_id IS NULL)
+                      AND normalized_query = %s
+                    LIMIT 1
+                    """,
+                    (clean_org, clean_q),
+                )
+                existing = cur.fetchone()
+                if existing:
+                    cur.execute(
+                        """
+                        UPDATE chatbot_query_cache
+                        SET response_json = %s, hit_count = hit_count + 1
+                        WHERE id = %s
+                        """,
+                        (resp_json, existing["id"]),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO chatbot_query_cache (org_id, normalized_query, response_json, hit_count)
+                        VALUES (%s, %s, %s, 1)
+                        """,
+                        (clean_org, clean_q, resp_json),
+                    )
+                return True
+        except Exception as exc:
+            log.warning("save_chatbot_cached_query error: %s", exc)
+            return False
+
+    def list_chatbot_templates(self, org_id: str | None = "2000", active_only: bool = True) -> list[dict[str, Any]]:
+        """Fetch pre-configured campus issue templates from chatbot_issue_templates."""
+        clean_org = str(org_id or "2000").strip()
+        sql = """
+            SELECT id, org_id, keywords, intent_type, department, category_id,
+                   default_title, response_text, is_active, hit_count
+            FROM chatbot_issue_templates
+            WHERE (org_id = %s OR org_id IS NULL)
+        """
+        params = [clean_org]
+        if active_only:
+            sql += " AND is_active = 1"
+        sql += " ORDER BY hit_count DESC, id ASC"
+
+        try:
+            with self.connection() as conn, conn.cursor() as cur:
+                cur.execute(sql, tuple(params))
+                rows = cur.fetchall() or []
+                return list(rows)
+        except Exception as exc:
+            log.warning("list_chatbot_templates error: %s", exc)
+            return []
+
+    def increment_template_hit_count(self, template_id: int) -> None:
+        """Increment hit_count on a matched issue template."""
+        try:
+            with self.connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE chatbot_issue_templates SET hit_count = hit_count + 1 WHERE id = %s",
+                    (template_id,),
+                )
+        except Exception as exc:
+            log.warning("increment_template_hit_count error: %s", exc)
 

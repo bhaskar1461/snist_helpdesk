@@ -327,8 +327,8 @@ def departments_match(dept1: str, dept2: str, org_id: str = "2000") -> bool:
     if d1_norm == d2_norm:
         return True
     aliases = [
-        {"facilities", "fecilities", "facilities & security", "f&s", "estate", "maintenance", "facilities & estates", "maintenance & repairs"},
-        {"ict", "information technology", "information and communication technology", "sap", "it"},
+        {"facilities", "fecilities", "facilities & security", "facilities & services", "f&s", "fs", "estate", "estates", "maintenance", "facilities & estates", "maintenance & repairs", "electrical", "electrical & lighting", "plumbing"},
+        {"ict", "information technology", "information and communication technology", "sap", "it", "lsm", "lab support & maintenance"},
         {"cse", "computer science and engineering", "computer science"},
         {"ece", "electronics and communication engineering", "electronics"},
         {"eee", "electrical and electronics engineering", "soee", "electrical"},
@@ -336,7 +336,7 @@ def departments_match(dept1: str, dept2: str, org_id: str = "2000") -> bool:
         {"ce", "civil engineering", "civil"},
         {"s&h", "science and humanities", "s and h", "maths", "physics", "chemistry", "english"},
         {"bio-tech", "biotechnology"},
-        {"administration", "admin"},
+        {"administration", "admin", "sap", "hcm", "mm", "pm"},
         {"library", "centeral library", "central library"},
     ]
     for grp in aliases:

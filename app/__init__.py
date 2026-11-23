@@ -154,7 +154,7 @@ def create_app(testing=False, demo_mode=False):
     from app.management import management_bp
     from app.dashboards import dashboards_bp
     from app.analytics import analytics_bp
-    from app.api import api_bp
+    from app.api import api_bp, chatbot_bp
     from app.health import health_bp
 
     app.register_blueprint(auth_bp)
@@ -163,9 +163,11 @@ def create_app(testing=False, demo_mode=False):
     app.register_blueprint(dashboards_bp)
     app.register_blueprint(analytics_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(chatbot_bp)
     app.register_blueprint(health_bp)
     _csrf.exempt(health_bp)
     _csrf.exempt(api_bp)
+    _csrf.exempt(chatbot_bp)
 
     @app.route("/metrics", methods=["GET"])
     def root_metrics():

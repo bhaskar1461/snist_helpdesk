@@ -1,0 +1,62 @@
+[
+  {
+    "id": "faq_wifi",
+    "keywords": ["wifi", "wi-fi", "internet", "network", "wireless", "eduroam", "ssid", "connect", "credentials", "login"],
+    "question": "How do I connect to the campus Wi-Fi network?",
+    "answer": "To connect to SNIST campus Wi-Fi, select the 'SNIST_Campus' or 'SNIST_Faculty' SSID from your device settings. Enter your institutional email ID (without @sreenidhi.edu.in) as the username and your ERP portal password. For guest credentials, visit the ICT Helpdesk in Academic Block 1."
+  },
+  {
+    "id": "faq_ict_office",
+    "keywords": ["ict office", "ict location", "ict department", "where is ict", "network center", "ict room", "ict building", "server room"],
+    "question": "Where is the ICT department office located?",
+    "answer": "The ICT Department office is located on the Ground Floor of Academic Block 1 (Room 102), adjacent to the Central Server Room. Operating hours are Monday through Saturday, 9:00 AM to 5:00 PM."
+  },
+  {
+    "id": "faq_password_reset",
+    "keywords": ["password reset", "reset password", "forgot password", "change password", "portal password", "erp password", "email password"],
+    "question": "How do I reset my portal or institutional email password?",
+    "answer": "To reset your ERP portal password, click 'Forgot Password' on the login screen to receive a reset token via registered email. For institutional email or Active Directory credentials, visit the ICT Office (Block 1, Room 102) with your staff ID card."
+  },
+  {
+    "id": "faq_sla_timeline",
+    "keywords": ["sla", "sla timeline", "resolution time", "turnaround time", "how long", "escalation time", "ticket timeline", "sla hours", "deadline"],
+    "question": "What is the standard SLA resolution time for tickets?",
+    "answer": "The standard SNIST Helpdesk resolution SLA is 24 hours from ticket creation. Critical campus infrastructure outages are prioritized within 2 to 4 hours. Any ticket open past 24 hours triggers an automated escalation alert to the Department HOD and Admin."
+  },
+  {
+    "id": "faq_ac_maintenance",
+    "keywords": ["ac issue", "ac not cooling", "air conditioning", "fan", "electrical", "power", "switch", "facilities", "maintenance"],
+    "question": "How do I report an AC, electrical, or facilities issue?",
+    "answer": "Log in and click 'Create Ticket', select the 'Facilities & Estates' department, and choose the relevant category (e.g., 'Air Conditioning' or 'Electrical'). Be sure to specify your exact block, floor, and room number so the ticket routes to your block's assigned technician."
+  },
+  {
+    "id": "faq_campus_blocks",
+    "keywords": ["blocks", "campus blocks", "building names", "room numbering", "floor numbering", "block numbering", "location convention"],
+    "question": "What is the campus block and room numbering convention?",
+    "answer": "SNIST campus features Academic Blocks I through XIII, Admin Block, Central Library, Biotech Block, Canteen, and Security Building. Room numbers follow a 4- or 5-digit convention where the leading digits indicate the block and floor (e.g., Room 10204 is Block 10, Floor 2, Room 4)."
+  },
+  {
+    "id": "faq_lab_switch",
+    "keywords": ["switch down", "lan port", "ethernet", "switch failure", "lab network", "packet loss", "no internet lab", "port flickering"],
+    "question": "What should I do if a computer lab network switch is down?",
+    "answer": "First inspect the switch uplink cable and verify link LED indicators. If the switch remains unlinked or packets are dropping, submit a ticket under 'ICT Department' -> 'Internet & Wi-Fi' specifying the lab number, rack unit, and affected switch ports."
+  },
+  {
+    "id": "faq_ticket_escalation",
+    "keywords": ["escalation", "escalate ticket", "ticket overdue", "unresolved ticket", "complaint escalation", "hod escalation", "breach"],
+    "question": "How do tickets get escalated when they become overdue?",
+    "answer": "Tickets that exceed the 24-hour resolution window are automatically flagged as 'SLA_BREACH_ESCALATED' by the hourly cron sweeper. High-priority escalation notifications are dispatched to the assigned CA, departmental HOD, and campus Administrator."
+  },
+  {
+    "id": "faq_support_hours",
+    "keywords": ["support hours", "working hours", "timing", "office hours", "helpdesk hours", "when is support open", "weekend support"],
+    "question": "What are the Helpdesk operating and support hours?",
+    "answer": "The SNIST Helpdesk operates Monday through Saturday from 8:45 AM to 5:15 PM. For critical emergency infrastructure failures outside operating hours, contact the 24/7 Security & CCTV Control Room at Block 1 Extension 100."
+  },
+  {
+    "id": "faq_reopen_ticket",
+    "keywords": ["reopen ticket", "reopen complaint", "ticket not resolved", "issue reoccurred", "still not working", "reopen"],
+    "question": "Can I reopen a resolved ticket if the issue reoccurs?",
+    "answer": "Yes. If an issue reoccurs, the ticket creator can reopen it within 7 days of resolution. Open the ticket detail page and click 'Reopen Ticket' with a reason. The ticket transitions back to REOPENED and re-alerts the assigned Assignee immediately."
+  }
+]

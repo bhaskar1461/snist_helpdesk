@@ -5,3 +5,4 @@ python-dotenv==1.1.0
 gunicorn==21.2.0
 granian>=1.7.0
 PyJWT==2.10.1
+google-genai>=0.1.1

@@ -50,3 +50,7 @@
     {% endfor %}
   </nav>
 </aside>
+
+{% if session.get('user_id') %}
+  {% include 'components/ai_chat_modal.html' %}
+{% endif %}

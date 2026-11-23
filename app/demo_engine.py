@@ -13,6 +13,7 @@ import re
 import copy
 import json
 import logging
+import threading
 from pathlib import Path
 from datetime import datetime
 from werkzeug.security import generate_password_hash
@@ -26,6 +27,7 @@ DEMO_STATE_PATH = BASE_DIR / "demo_state.json"
 class MockDbState:
     def __init__(self, enable_persistence: bool = True):
         self.enable_persistence = enable_persistence
+        self.lock = threading.RLock()
         self.tables = {}
         self.next_ids = {}
         self.reset()
@@ -46,6 +48,8 @@ class MockDbState:
             "branch_detail": [],
             "teacher_info": [],
             "location": [],
+            "chatbot_issue_templates": [],
+            "chatbot_query_cache": [],
         }
         self.next_ids = {k: 1 for k in self.tables.keys()}
         self.seed_defaults()
@@ -180,6 +184,26 @@ class MockDbState:
         self.next_ids["helpdesk_attachments"] = 1
         self.tables["helpdesk_audit_events"] = []
         self.next_ids["helpdesk_audit_events"] = 1
+
+        # 10. Seed default chatbot issue templates and empty query cache
+        try:
+            from app.data.chatbot_templates import DEFAULT_ISSUE_TEMPLATES
+            chatbot_templates = []
+            for idx, tpl in enumerate(DEFAULT_ISSUE_TEMPLATES, start=1):
+                entry = dict(tpl)
+                entry["id"] = idx
+                entry["org_id"] = "2000"
+                entry["is_active"] = 1
+                entry["hit_count"] = 0
+                chatbot_templates.append(entry)
+            self.tables["chatbot_issue_templates"] = chatbot_templates
+            self.next_ids["chatbot_issue_templates"] = len(chatbot_templates) + 1
+        except Exception as exc:
+            log.warning("Failed to seed default chatbot issue templates: %s", exc)
+            self.tables["chatbot_issue_templates"] = []
+            self.next_ids["chatbot_issue_templates"] = 1
+        self.tables["chatbot_query_cache"] = []
+        self.next_ids["chatbot_query_cache"] = 1
 
     def seed_demo_enrichments(self):
         """Enrich database state with institutional departments, categories, locations, and sample tickets for the interactive demo."""
@@ -466,6 +490,10 @@ class MockCursor:
         self.rowcount = count
 
     def execute(self, sql, params=None):
+        with self.state.lock:
+            return self._execute_internal(sql, params)
+
+    def _execute_internal(self, sql, params=None):
         params = params or ()
         sql_norm = " ".join(sql.split()).strip()
         sql_lower_stripped = sql_norm.lower()
@@ -720,7 +748,9 @@ class MockCursor:
                         for expr in set_exprs:
                             col_name = expr.split("=")[0].strip().strip("`")
                             val_part = expr.split("=")[1].strip() if "=" in expr else ""
-                            if val_part == "%s":
+                            if "coalesce(reopen_count" in val_part.lower() or "reopen_count + 1" in val_part.lower() or "+ 1" in val_part:
+                                row[col_name] = (row.get(col_name) or 0) + 1
+                            elif val_part == "%s":
                                 row[col_name] = set_vals[param_idx] if param_idx < len(set_vals) else None
                                 param_idx += 1
                             elif val_part.isdigit():
@@ -823,7 +853,7 @@ class MockCursor:
             filtered_rows = filtered_rows[:1]
 
         # Handle GROUP BY with COUNT for multi-CA least loaded routing
-        if "group by u.id" in sql_lower_stripped:
+        if "group by u.id" in sql_lower_stripped or "group by t.assigned_to" in sql_lower_stripped:
             res = []
             for cid in params:
                 cnt = sum(

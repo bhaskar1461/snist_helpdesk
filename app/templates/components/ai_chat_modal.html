@@ -1,0 +1,1172 @@
+<!-- Floating AI Chat Widget Modal & Launcher (Phase 4) -->
+<div id="snist-ai-chatbot-root">
+  <!-- Floating Launcher Button -->
+  <button id="chatbot-launcher" type="button" aria-label="Open SNIST AI Assistant" onclick="toggleChatbotWindow()">
+    <span class="launcher-pulse"></span>
+    <svg class="launcher-icon-chat" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+      <path d="M8 10h.01"/><path d="M12 10h.01"/><path d="M16 10h.01"/>
+    </svg>
+    <svg class="launcher-icon-close" style="display:none;" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+
+  <!-- Chatbot Window -->
+  <div id="chatbot-window" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="chatbot-header-title">
+    <!-- Header -->
+    <div class="chatbot-header">
+      <div class="chatbot-header-info">
+        <div class="chatbot-avatar">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
+          </svg>
+        </div>
+        <div>
+          <div id="chatbot-header-title" class="chatbot-title">
+            <span>SNIST AI Assistant</span>
+            <span class="online-indicator" title="Connected"></span>
+          </div>
+          <p class="chatbot-subtitle">Instant Campus Intelligence &amp; Ticket Drafting</p>
+        </div>
+      </div>
+      <button type="button" class="chatbot-close-btn" onclick="toggleChatbotWindow()" aria-label="Close chat">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Quick Prompts / Chips Bar -->
+    <div class="chatbot-chips-bar">
+      <button type="button" class="chatbot-chip" onclick="sendChatbotPrompt('check_status', 'Check ticket status')">
+        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Check ticket status
+      </button>
+      <button type="button" class="chatbot-chip" onclick="sendChatbotPrompt('wifi_guide', 'Wi-Fi setup guide')">
+        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        Wi-Fi setup guide
+      </button>
+      <button type="button" class="chatbot-chip" onclick="focusIssueReporting()">
+        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        Report an issue
+      </button>
+      {% if session.get('role') in ['CA', 'ASSIGNEE'] %}
+      <button type="button" class="chatbot-chip chip-assignee" onclick="sendChatbotPrompt('copilot summary', 'Copilot Summary')">
+        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Copilot Summary
+      </button>
+      {% endif %}
+    </div>
+
+    <!-- Messages Container -->
+    <div id="chatbot-messages" class="chatbot-messages">
+      <!-- Initial Welcome Message -->
+      <div class="chatbot-msg msg-assistant">
+        <div class="msg-bubble">
+          <p style="margin: 0 0 6px 0;"><strong>Hello {{ session.get('user_name', 'there') }}! 👋</strong></p>
+          <p style="margin: 0;">I'm your SNIST Campus AI Assistant. You can ask for ticket updates, check campus Wi-Fi or lab procedures, or describe an issue to draft a ticket instantly.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Input Footer -->
+    <form id="chatbot-form" onsubmit="handleChatbotSubmit(event)" class="chatbot-footer">
+      <input type="hidden" id="chatbot-csrf-token" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="chatbot-input-wrapper">
+        <input
+          id="chatbot-input"
+          type="text"
+          placeholder="Ask a question or describe an issue..."
+          autocomplete="off"
+          maxlength="500"
+          oninput="updateSendButtonState()"
+        />
+        <button id="chatbot-send-btn" type="submit" disabled aria-label="Send message">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+          </svg>
+        </button>
+      </div>
+      <div class="chatbot-meta-footer">
+        <span>Tier 1 Local Router • Gemini 2.x Fallback</span>
+      </div>
+    </form>
+  </div>
+</div>
+
+<style>
+  /* ── Chatbot Design System ── */
+  #snist-ai-chatbot-root {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    z-index: 1050;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  #chatbot-launcher {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+    color: #ffffff;
+    border: none;
+    box-shadow: 0 8px 24px rgba(79, 70, 229, 0.4);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s;
+  }
+
+  #chatbot-launcher:hover {
+    transform: scale(1.06);
+    box-shadow: 0 12px 28px rgba(79, 70, 229, 0.5);
+  }
+
+  .launcher-pulse {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: #4f46e5;
+    opacity: 0.4;
+    animation: launcherPulseAnim 2.5s infinite;
+    pointer-events: none;
+  }
+
+  @keyframes launcherPulseAnim {
+    0% { transform: scale(1); opacity: 0.4; }
+    50% { transform: scale(1.25); opacity: 0; }
+    100% { transform: scale(1); opacity: 0; }
+  }
+
+  /* Chat Window */
+  #chatbot-window {
+    position: fixed;
+    bottom: 92px;
+    right: 24px;
+    width: 390px;
+    max-width: calc(100vw - 36px);
+    height: 580px;
+    max-height: calc(100vh - 120px);
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 18px;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: chatWindowPop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @keyframes chatWindowPop {
+    from { opacity: 0; transform: translateY(12px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* Header */
+  .chatbot-header {
+    background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .chatbot-header-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .chatbot-avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+  }
+
+  .chatbot-title {
+    font-size: 0.98rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .online-indicator {
+    width: 8px;
+    height: 8px;
+    background: #10b981;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.4);
+  }
+
+  .chatbot-subtitle {
+    margin: 2px 0 0 0;
+    font-size: 0.72rem;
+    opacity: 0.88;
+  }
+
+  .chatbot-close-btn {
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    opacity: 0.85;
+    cursor: pointer;
+    padding: 6px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.15s, background 0.15s;
+  }
+
+  .chatbot-close-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.15);
+  }
+
+  /* Quick Chips */
+  .chatbot-chips-bar {
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 8px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .chatbot-chips-bar::-webkit-scrollbar { display: none; }
+
+  .chatbot-chip {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.15s ease;
+  }
+
+  .chatbot-chip:hover {
+    background: #eef2ff;
+    border-color: #4f46e5;
+    color: #4f46e5;
+  }
+
+  .chatbot-chip.chip-assignee {
+    border-color: #8b5cf6;
+    color: #6d28d9;
+    background: #f5f3ff;
+  }
+
+  /* Message Thread */
+  .chatbot-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: #fbfcfe;
+  }
+
+  .chatbot-msg {
+    display: flex;
+    flex-direction: column;
+    max-width: 88%;
+  }
+
+  .chatbot-msg.msg-user {
+    align-self: flex-end;
+  }
+
+  .chatbot-msg.msg-user .msg-bubble {
+    background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+    color: #ffffff;
+    border-radius: 14px 14px 2px 14px;
+    padding: 10px 14px;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.2);
+  }
+
+  .chatbot-msg.msg-assistant {
+    align-self: flex-start;
+  }
+
+  .chatbot-msg.msg-assistant .msg-bubble {
+    background: #ffffff;
+    color: #1e293b;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px 14px 14px 2px;
+    padding: 12px 14px;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  }
+
+  .msg-source-tag {
+    font-size: 0.68rem;
+    color: #64748b;
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* Cards in Assistant Thread */
+  .chat-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-top: 8px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+  }
+
+  .chat-card-draft {
+    border: 1px solid #c7d2fe;
+    border-left: 4px solid #4f46e5;
+    background: #fafbff;
+  }
+
+  .draft-location-box {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin: 8px 0;
+  }
+  .draft-location-box-title {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #92400e;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .draft-select-block {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 10px;
+    border: 1.5px solid #f59e0b;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    background: #ffffff;
+    color: #1e293b;
+    outline: none;
+    transition: all 0.15s;
+  }
+  .draft-select-block:focus {
+    border-color: #4f46e5;
+    box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.15);
+  }
+  .draft-input-room {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    background: #ffffff;
+    color: #1e293b;
+    outline: none;
+    margin-top: 5px;
+    transition: all 0.15s;
+  }
+  .draft-input-room:focus {
+    border-color: #4f46e5;
+    box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.15);
+  }
+
+  .chat-card-fallback {
+    border: 1px solid #fed7aa;
+    border-left: 4px solid #f59e0b;
+    background: #fffbeb;
+  }
+
+  .draft-badge {
+    display: inline-block;
+    background: #eef2ff;
+    color: #4338ca;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+
+  .draft-field {
+    margin-bottom: 6px;
+    font-size: 0.84rem;
+  }
+  .draft-field strong {
+    color: #475569;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+
+  .draft-actions {
+    margin-top: 12px;
+    display: flex;
+    gap: 8px;
+  }
+
+  .btn-confirm-ticket {
+    flex: 1;
+    background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    text-decoration: none;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
+    transition: opacity 0.15s;
+  }
+  .btn-confirm-ticket:hover { opacity: 0.92; }
+
+  .btn-fallback-action {
+    display: inline-block;
+    background: #f59e0b;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    margin-top: 8px;
+  }
+  .btn-fallback-action:hover { background: #d97706; }
+
+  /* Input Footer */
+  .chatbot-footer {
+    border-top: 1px solid #e2e8f0;
+    background: #ffffff;
+    padding: 12px;
+    flex-shrink: 0;
+  }
+
+  .chatbot-input-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 4px 6px 4px 12px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+
+  .chatbot-input-wrapper:focus-within {
+    border-color: #4f46e5;
+    background: #ffffff;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+  }
+
+  #chatbot-input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    font-size: 0.88rem;
+    color: #1e293b;
+    outline: none;
+    padding: 6px 0;
+  }
+
+  #chatbot-send-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: #4f46e5;
+    color: #ffffff;
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  #chatbot-send-btn:disabled {
+    background: #cbd5e1;
+    cursor: not-allowed;
+  }
+
+  .chatbot-meta-footer {
+    font-size: 0.68rem;
+    color: #94a3b8;
+    text-align: center;
+    margin-top: 6px;
+  }
+
+  /* Typing Dot Indicator */
+  .typing-indicator {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 2px;
+  }
+  .typing-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #94a3b8;
+    animation: typingBlink 1.4s infinite both;
+  }
+  .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+  .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes typingBlink {
+    0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+    40% { transform: scale(1); opacity: 1; }
+  }
+
+  /* ── Recent Ticket History Card ── */
+  .chatbot-history-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin: 0;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    font-size: 0.82rem;
+    animation: fadeInHistoryCard 0.25s ease-out;
+  }
+
+  @keyframes fadeInHistoryCard {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .history-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+
+  .history-card-kicker {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .history-ticket-id {
+    font-family: 'Space Grotesk', monospace;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #4f46e5;
+    background: #eef2ff;
+    padding: 2px 6px;
+    border-radius: 4px;
+    text-decoration: none;
+    transition: background 0.15s;
+  }
+
+  .history-ticket-id:hover {
+    text-decoration: underline;
+    background: #e0e7ff;
+  }
+
+  .history-status-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 9999px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .status-badge-pending { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
+  .status-badge-in-progress { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
+  .status-badge-on-hold { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+  .status-badge-resolved { background: #d1fae5; color: #065f46; border: 1px solid #a7f3d0; }
+  .status-badge-reopened { background: #ffe4e6; color: #be123c; border: 1px solid #fecdd3; }
+
+  .history-ticket-title {
+    font-weight: 600;
+    font-size: 0.88rem;
+    color: #0f172a;
+    margin-bottom: 6px;
+    line-height: 1.35;
+  }
+
+  .history-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 0.74rem;
+    color: #64748b;
+    margin-bottom: 10px;
+  }
+
+  .history-meta-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .history-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .btn-history-ask-ai {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+    color: #ffffff;
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    transition: opacity 0.15s;
+    text-decoration: none;
+  }
+
+  .btn-history-ask-ai:hover {
+    opacity: 0.92;
+  }
+
+  .btn-history-view-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #f1f5f9;
+    color: #334155;
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    text-decoration: none;
+    transition: background 0.15s;
+  }
+
+  .btn-history-view-link:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+
+  .history-multi-tickets {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed #e2e8f0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: #64748b;
+    flex-wrap: wrap;
+  }
+
+  .history-mini-pill {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: 'Space Grotesk', monospace;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .history-mini-pill:hover {
+    background: #eef2ff;
+    color: #4f46e5;
+    border-color: #c7d2fe;
+  }
+</style>
+
+<script>
+  let isChatbotLoading = false;
+  let recentTicketsLoaded = false;
+
+  async function loadChatbotRecentTickets() {
+    try {
+      const resp = await fetch('/api/chatbot/recent-tickets', {
+        headers: { 'Accept': 'application/json' }
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data.has_tickets || !Array.isArray(data.tickets) || data.tickets.length === 0) {
+        return;
+      }
+      recentTicketsLoaded = true;
+      renderRecentTicketsHistoryCard(data.tickets);
+    } catch (err) {
+      console.warn('Failed to load recent tickets for chatbot:', err);
+    }
+  }
+
+  function renderRecentTicketsHistoryCard(tickets) {
+    const existing = document.getElementById('chatbot-recent-history-card');
+    if (existing) {
+      existing.remove();
+    }
+    const latest = tickets[0];
+    const container = document.getElementById('chatbot-messages');
+    if (!container) return;
+
+    let statusClass = 'status-badge-pending';
+    const st = (latest.status || '').toLowerCase().replace('_', '-');
+    if (st.includes('progress')) statusClass = 'status-badge-in-progress';
+    else if (st.includes('hold')) statusClass = 'status-badge-on-hold';
+    else if (st.includes('resolve')) statusClass = 'status-badge-resolved';
+    else if (st.includes('reopen')) statusClass = 'status-badge-reopened';
+
+    let multiTicketsHtml = '';
+    if (tickets.length > 1) {
+      const others = tickets.slice(1).map(t => `
+        <button type="button" class="history-mini-pill" title="${escapeHtml(t.title)}" onclick="sendChatbotPrompt('check ticket #${t.id}', 'Check #${t.id} status')">
+          #${t.id} (${escapeHtml(t.status)})
+        </button>
+      `).join('');
+      multiTicketsHtml = `
+        <div class="history-multi-tickets">
+          <span>Other recent:</span>
+          ${others}
+        </div>
+      `;
+    }
+
+    const cardDiv = document.createElement('div');
+    cardDiv.id = 'chatbot-recent-history-card';
+    cardDiv.className = 'chatbot-msg msg-assistant';
+    cardDiv.innerHTML = `
+      <div class="msg-bubble" style="padding: 10px 12px; width: 100%; box-sizing: border-box;">
+        <div class="chatbot-history-card">
+          <div class="history-card-header">
+            <span class="history-card-kicker">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+              Your Last Created Ticket
+            </span>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <a href="/tickets/${latest.id}" class="history-ticket-id" title="View Ticket #${latest.id}">#${latest.id}</a>
+              <span class="history-status-badge ${statusClass}">${escapeHtml(latest.status)}</span>
+            </div>
+          </div>
+
+          <div class="history-ticket-title">${escapeHtml(latest.title)}</div>
+
+          <div class="history-meta-row">
+            <div class="history-meta-item">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              <span>${escapeHtml(latest.category_name || latest.department || 'General')}</span>
+            </div>
+            ${latest.location ? `
+            <div class="history-meta-item">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span>${escapeHtml(latest.location)}</span>
+            </div>
+            ` : ''}
+            ${latest.created_at ? `
+            <div class="history-meta-item">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span>${escapeHtml(latest.created_at)}</span>
+            </div>
+            ` : ''}
+          </div>
+
+          <div class="history-card-actions">
+            <button type="button" class="btn-history-ask-ai" onclick="sendChatbotPrompt('check ticket #${latest.id}', 'Check #${latest.id} status')">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2a10 10 0 1 0 10 10H12V2z"/><circle cx="12" cy="12" r="10"/></svg>
+              Check Status with AI
+            </button>
+            <a href="/tickets/${latest.id}" class="btn-history-view-link">
+              View Details &rarr;
+            </a>
+          </div>
+
+          ${multiTicketsHtml}
+        </div>
+      </div>
+    `;
+
+    // Insert after the initial welcome greeting
+    const firstMsg = container.querySelector('.chatbot-msg');
+    if (firstMsg && firstMsg.nextSibling) {
+      container.insertBefore(cardDiv, firstMsg.nextSibling);
+    } else {
+      container.appendChild(cardDiv);
+    }
+  }
+
+  function toggleChatbotWindow() {
+    const win = document.getElementById('chatbot-window');
+    const launcher = document.getElementById('chatbot-launcher');
+    const iconChat = launcher.querySelector('.launcher-icon-chat');
+    const iconClose = launcher.querySelector('.launcher-icon-close');
+
+    if (win.style.display === 'none' || win.style.display === '') {
+      win.style.display = 'flex';
+      iconChat.style.display = 'none';
+      iconClose.style.display = 'block';
+      setTimeout(() => document.getElementById('chatbot-input').focus(), 100);
+      loadChatbotRecentTickets();
+    } else {
+      win.style.display = 'none';
+      iconChat.style.display = 'block';
+      iconClose.style.display = 'none';
+    }
+  }
+
+  function updateSendButtonState() {
+    const val = document.getElementById('chatbot-input').value.trim();
+    document.getElementById('chatbot-send-btn').disabled = (val.length === 0 || isChatbotLoading);
+  }
+
+  function focusIssueReporting() {
+    const input = document.getElementById('chatbot-input');
+    input.placeholder = "Describe your issue (e.g. AC leaking in Block-3 Room 204)...";
+    input.focus();
+    appendChatbotMessage(
+      'assistant',
+      'Please describe your issue below, including the <strong>campus block</strong> and <strong>room number</strong> (e.g. <em>"Projector not turning on in Block-1 Room 102"</em>). I will prepare a ticket draft for you.',
+      'Local Guide'
+    );
+  }
+
+  function sendChatbotPrompt(promptPayload, displayLabel = null) {
+    if (isChatbotLoading) return;
+    submitChatbotQuery(promptPayload, displayLabel || promptPayload);
+  }
+
+  function handleChatbotSubmit(event) {
+    event.preventDefault();
+    if (isChatbotLoading) return;
+    const input = document.getElementById('chatbot-input');
+    const query = input.value.trim();
+    if (!query) return;
+    input.value = '';
+    updateSendButtonState();
+    submitChatbotQuery(query, query);
+  }
+
+  function appendChatbotMessage(sender, contentHtml, sourceTag = '') {
+    const container = document.getElementById('chatbot-messages');
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `chatbot-msg msg-${sender}`;
+
+    let tagHtml = '';
+    if (sourceTag) {
+      tagHtml = `<div class="msg-source-tag">⚡ ${sourceTag}</div>`;
+    }
+
+    msgDiv.innerHTML = `
+      <div class="msg-bubble">${contentHtml}</div>
+      ${tagHtml}
+    `;
+
+    container.appendChild(msgDiv);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function showTypingIndicator() {
+    const container = document.getElementById('chatbot-messages');
+    const indicatorDiv = document.createElement('div');
+    indicatorDiv.id = 'chatbot-typing-indicator';
+    indicatorDiv.className = 'chatbot-msg msg-assistant';
+    indicatorDiv.innerHTML = `
+      <div class="msg-bubble" style="padding: 8px 14px;">
+        <div class="typing-indicator">
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+        </div>
+      </div>
+    `;
+    container.appendChild(indicatorDiv);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function removeTypingIndicator() {
+    const ind = document.getElementById('chatbot-typing-indicator');
+    if (ind) ind.remove();
+  }
+
+  function escapeHtml(text) {
+    if (!text) return '';
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function formatMarkdown(text) {
+    if (!text) return '';
+    let escaped = escapeHtml(text);
+    // Bold
+    escaped = escaped.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+    // Monospace / inline code
+    escaped = escaped.replace(/`([^`]+)`/g, '<code style="background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.82rem;">$1</code>');
+    // Newlines
+    escaped = escaped.replace(/\n/g, '<br>');
+    return escaped;
+  }
+
+  async function submitChatbotQuery(queryText, displayLabel = null) {
+    appendChatbotMessage('user', escapeHtml(displayLabel || queryText));
+    showTypingIndicator();
+    isChatbotLoading = true;
+    updateSendButtonState();
+
+    const csrfToken = document.getElementById('chatbot-csrf-token').value;
+
+    try {
+      const resp = await fetch('/api/chatbot/message', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-CSRFToken': csrfToken
+        },
+        body: JSON.stringify({ message: queryText })
+      });
+
+      removeTypingIndicator();
+
+      if (!resp.ok) {
+        if (resp.status === 401) {
+          appendChatbotMessage('assistant', 'Your session has expired. Please refresh the page to log in again.');
+          return;
+        }
+        throw new Error(`Server returned HTTP ${resp.status}`);
+      }
+
+      const data = await resp.json();
+      renderChatbotResponse(data);
+    } catch (err) {
+      removeTypingIndicator();
+      console.error('Chatbot request error:', err);
+      appendChatbotMessage(
+        'assistant',
+        `Sorry, I encountered an issue connecting to the campus service. You can submit a ticket directly using our <a href="/tickets/create" style="color: #4f46e5; font-weight: 600;">Standard Ticket Form</a>.`
+      );
+    } finally {
+      isChatbotLoading = false;
+      updateSendButtonState();
+    }
+  }
+
+  function renderChatbotResponse(data) {
+    let sourceLabel = '';
+    if (data.source === 'local') sourceLabel = 'Resolved locally (Instant)';
+    else if (data.source === 'cache') sourceLabel = 'Cached campus answer';
+    else if (data.source === 'ai') sourceLabel = `AI Generated (${data.model_used || 'Gemini'})`;
+
+    // 1. Ticket Draft Card
+    if (data.type === 'ticket_draft' && data.ticket) {
+      const t = data.ticket;
+      const csrfToken = document.getElementById('chatbot-csrf-token').value;
+      const cardId = 'draft_' + Math.random().toString(36).substring(2, 9);
+
+      const rawBlock = (t.location_block || '').trim();
+      const hasBlock = Boolean(
+        rawBlock && 
+        !['campus', 'general', 'all blocks', 'all', 'snist', 'main campus', 'none', 'n/a'].includes(rawBlock.toLowerCase())
+      );
+
+      const blocks = (Array.isArray(data.valid_blocks) && data.valid_blocks.length > 0) 
+        ? data.valid_blocks 
+        : [
+            'Academic Block 1', 'Academic Block 2', 'Academic Block 4', 'Academic Block 7', 'Academic Block 8', 'Academic Block 12',
+            'Admin Block', 'Central Library', 'Biotech Block', 'Block-I', 'Block-II', 'Block-III', 'Block-IV', 'Block-V',
+            'Block-VI', 'Block-VII', 'Block-VIII', 'Block-IX', 'Block-X', 'Block-XI', 'Block-XII', 'Block-XIII',
+            'Canteen', 'City Office', 'Security & CCTV'
+          ];
+
+      let locationSectionHtml = '';
+      let submitButtonHtml = '';
+      let formInputsHtml = '';
+
+      if (hasBlock) {
+        locationSectionHtml = `
+          <div class="draft-field">
+            <strong>Location:</strong>
+            <div style="font-weight: 600; color: #1e293b;">
+              ${escapeHtml(rawBlock)}${t.room_no ? ' · Room ' + escapeHtml(t.room_no) : ''}
+            </div>
+          </div>
+        `;
+        formInputsHtml = `
+          <input type="hidden" name="block" value="${escapeHtml(rawBlock)}">
+          <input type="hidden" name="room_no" value="${escapeHtml(t.room_no || '')}">
+          <input type="hidden" name="description" value="${escapeHtml(t.description || '')}">
+        `;
+        submitButtonHtml = `
+          <button type="submit" class="btn-confirm-ticket">
+            Confirm &amp; Create Ticket
+          </button>
+        `;
+      } else {
+        locationSectionHtml = `
+          <div class="draft-location-box">
+            <div class="draft-location-box-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+              <span>Location Required</span>
+            </div>
+            <select id="${cardId}-block-select" class="draft-select-block" onchange="window.onDraftLocationChange('${cardId}')" required>
+              <option value="">-- Select Campus Block (Required) * --</option>
+              ${blocks.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('')}
+            </select>
+            <input id="${cardId}-room-input" type="text" class="draft-input-room" placeholder="Room / Lab No. (e.g. 204, LH-1) — Optional" oninput="window.onDraftLocationChange('${cardId}')" />
+          </div>
+        `;
+        formInputsHtml = `
+          <input type="hidden" id="${cardId}-hidden-block" name="block" value="">
+          <input type="hidden" id="${cardId}-hidden-room" name="room_no" value="">
+          <input type="hidden" id="${cardId}-hidden-desc" name="description" data-orig-desc="${escapeHtml(t.description || '')}" value="${escapeHtml(t.description || '')}">
+        `;
+        submitButtonHtml = `
+          <button id="${cardId}-btn" type="submit" class="btn-confirm-ticket" disabled="disabled" style="opacity: 0.55; cursor: not-allowed; background: #94a3b8; box-shadow: none;">
+            Select Block to Confirm
+          </button>
+        `;
+      }
+
+      const cardHtml = `
+        <div style="margin-bottom: 8px;">${formatMarkdown(data.message)}</div>
+        <div class="chat-card chat-card-draft">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <span class="draft-badge">Ticket Draft</span>
+            <span style="font-size: 0.76rem; color: #64748b; font-weight: 600;">${escapeHtml(t.department || 'General')}</span>
+          </div>
+          <div class="draft-field">
+            <strong>Title:</strong>
+            <div>${escapeHtml(t.title || 'Untitled')}</div>
+          </div>
+          <div class="draft-field">
+            <strong>Category:</strong>
+            <div>${escapeHtml(t.category_name || 'General')}</div>
+          </div>
+          ${locationSectionHtml}
+          <div class="draft-field">
+            <strong>Description:</strong>
+            <div style="color: #334155; font-size: 0.82rem; margin-top: 2px;">${escapeHtml(t.description || '')}</div>
+          </div>
+
+          <form action="/tickets/create" method="POST" style="margin-top: 10px;">
+            <input type="hidden" name="csrf_token" value="${csrfToken}">
+            <input type="hidden" name="category_id" value="${escapeHtml(t.category_id || '')}">
+            <input type="hidden" name="department" value="${escapeHtml(t.department || '')}">
+            <input type="hidden" name="title" value="${escapeHtml(t.title || '')}">
+            ${formInputsHtml}
+            <div class="draft-actions">
+              ${submitButtonHtml}
+            </div>
+          </form>
+        </div>
+      `;
+      appendChatbotMessage('assistant', cardHtml, sourceLabel);
+      return;
+    }
+
+    // 2. Form Fallback Card
+    if (data.type === 'form_fallback') {
+      const cardHtml = `
+        <div class="chat-card chat-card-fallback">
+          <div style="font-weight: 600; color: #92400e; font-size: 0.86rem;">${escapeHtml(data.message)}</div>
+          <a href="${escapeHtml(data.action_url || '/tickets/create')}" class="btn-fallback-action">
+            Open Standard Ticket Form &rarr;
+          </a>
+        </div>
+      `;
+      appendChatbotMessage('assistant', cardHtml, sourceLabel);
+      return;
+    }
+
+    // 3. Ticket Status Summary or Lookup Card
+    if (data.intent === 'ticket_lookup' || data.intent === 'ticket_list') {
+      let content = formatMarkdown(data.message);
+      appendChatbotMessage('assistant', content, sourceLabel);
+      return;
+    }
+
+    // 4. Standard Text / FAQ Card
+    appendChatbotMessage('assistant', formatMarkdown(data.message), sourceLabel);
+  }
+
+  window.onDraftLocationChange = function(cardId) {
+    const sel = document.getElementById(cardId + '-block-select');
+    const roomInp = document.getElementById(cardId + '-room-input');
+    const hiddenBlock = document.getElementById(cardId + '-hidden-block');
+    const hiddenRoom = document.getElementById(cardId + '-hidden-room');
+    const hiddenDesc = document.getElementById(cardId + '-hidden-desc');
+    const btn = document.getElementById(cardId + '-btn');
+    if (!sel || !btn) return;
+
+    const blockVal = sel.value.trim();
+    const roomVal = roomInp ? roomInp.value.trim() : '';
+
+    if (blockVal) {
+      if (hiddenBlock) hiddenBlock.value = blockVal;
+      if (hiddenRoom) hiddenRoom.value = roomVal;
+      if (hiddenDesc) {
+        const origDesc = hiddenDesc.getAttribute('data-orig-desc') || hiddenDesc.value;
+        hiddenDesc.value = roomVal
+          ? (origDesc + '\nLocation: ' + blockVal + ' - Room ' + roomVal)
+          : (origDesc + '\nLocation: ' + blockVal);
+      }
+      btn.removeAttribute('disabled');
+      btn.style.opacity = '1';
+      btn.style.cursor = 'pointer';
+      btn.style.background = 'linear-gradient(135deg, #4f46e5 0%, #4338ca 100%)';
+      btn.style.boxShadow = '0 2px 8px rgba(79, 70, 229, 0.25)';
+      btn.innerHTML = 'Confirm &amp; Create Ticket';
+    } else {
+      if (hiddenBlock) hiddenBlock.value = '';
+      btn.setAttribute('disabled', 'disabled');
+      btn.style.opacity = '0.55';
+      btn.style.cursor = 'not-allowed';
+      btn.style.background = '#94a3b8';
+      btn.style.boxShadow = 'none';
+      btn.innerHTML = 'Select Block to Confirm';
+    }
+  };
+
+  document.addEventListener('DOMContentLoaded', loadChatbotRecentTickets);
+</script>
