@@ -601,6 +601,9 @@ def create_ticket_for_role():
         description = request.form.get("description", "").strip()
         location_id = safe_int(request.form.get("location_id", "0")) or None
         block = request.form.get("block", "").strip() or None
+        room_no = request.form.get("room_no", "").strip() or None
+        if not location_id and (block or room_no):
+            location_id = demo_db.resolve_location_id(block=block, room_no=room_no, org_id=user["org_id"])
         if not category_id:
             flash("Category is required.", "error")
             return redirect(url_for("create_ticket_for_role"))
@@ -668,12 +671,15 @@ def create_ticket_for_role():
 @app.route("/api/locations")
 @role_required("FACULTY", "CA", "HOD", "ADMIN", "SUPER_ADMIN")
 def api_locations():
-    """JSON endpoint returning locations grouped by block → floor → rooms."""
-    locations = live_db.fetch_locations()
+    """JSON endpoint returning locations grouped by block → floor → rooms and distinct blocks."""
+    locations = live_db.fetch_locations() if (live_db and live_db.enabled) else demo_db.fetch_locations()
     grouped = {}
+    blocks_set = set()
     for loc in locations:
         block = loc.get("block", "Unknown")
         floor = loc.get("floor", "Unknown")
+        if block and block != "Unknown":
+            blocks_set.add(block)
         if block not in grouped:
             grouped[block] = {}
         if floor not in grouped[block]:
@@ -682,8 +688,15 @@ def api_locations():
             "id": loc["id"],
             "room_no": loc.get("room_no", ""),
             "name": loc.get("name", ""),
+            "floor": floor,
+            "block": block,
         })
-    return jsonify(grouped)
+    sorted_blocks = sorted(list(blocks_set), key=lambda x: (not x.startswith("Academic Block"), x))
+    return jsonify({
+        "blocks": sorted_blocks,
+        "grouped": grouped,
+        "locations": locations
+    })
 
 
 # Org label helper

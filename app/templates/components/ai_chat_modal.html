@@ -380,7 +380,7 @@
     border-color: #4f46e5;
     box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.15);
   }
-  .draft-input-room {
+  .draft-select-room {
     width: 100%;
     box-sizing: border-box;
     padding: 6px 10px;
@@ -392,6 +392,15 @@
     outline: none;
     margin-top: 5px;
     transition: all 0.15s;
+  }
+  .draft-select-room:focus {
+    border-color: #4f46e5;
+    box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.15);
+  }
+  .draft-select-room:disabled {
+    background: #f8fafc;
+    color: #94a3b8;
+    cursor: not-allowed;
   }
   .draft-input-room:focus {
     border-color: #4f46e5;
@@ -722,6 +731,22 @@
 <script>
   let isChatbotLoading = false;
   let recentTicketsLoaded = false;
+  let cachedLocationsData = null;
+
+  async function loadCampusLocations() {
+    if (cachedLocationsData) return cachedLocationsData;
+    try {
+      const resp = await fetch('/api/locations', {
+        headers: { 'Accept': 'application/json' }
+      });
+      if (resp.ok) {
+        cachedLocationsData = await resp.json();
+      }
+    } catch (e) {
+      console.warn('Failed to load campus locations:', e);
+    }
+    return cachedLocationsData;
+  }
 
   async function loadChatbotRecentTickets() {
     try {
@@ -844,6 +869,7 @@
       iconChat.style.display = 'none';
       iconClose.style.display = 'block';
       setTimeout(() => document.getElementById('chatbot-input').focus(), 100);
+      loadCampusLocations();
       loadChatbotRecentTickets();
     } else {
       win.style.display = 'none';
@@ -1010,57 +1036,112 @@
         !['campus', 'general', 'all blocks', 'all', 'snist', 'main campus', 'none', 'n/a'].includes(rawBlock.toLowerCase())
       );
 
-      const blocks = (Array.isArray(data.valid_blocks) && data.valid_blocks.length > 0) 
-        ? data.valid_blocks 
-        : [
-            'Academic Block 1', 'Academic Block 2', 'Academic Block 4', 'Academic Block 7', 'Academic Block 8', 'Academic Block 12',
-            'Admin Block', 'Central Library', 'Biotech Block', 'Block-I', 'Block-II', 'Block-III', 'Block-IV', 'Block-V',
-            'Block-VI', 'Block-VII', 'Block-VIII', 'Block-IX', 'Block-X', 'Block-XI', 'Block-XII', 'Block-XIII',
-            'Canteen', 'City Office', 'Security & CCTV'
-          ];
+      // Determine available blocks from cachedLocationsData or data.valid_blocks or fallback
+      let blocks = [];
+      if (cachedLocationsData && Array.isArray(cachedLocationsData.blocks) && cachedLocationsData.blocks.length > 0) {
+        blocks = cachedLocationsData.blocks;
+      } else if (Array.isArray(data.valid_blocks) && data.valid_blocks.length > 0) {
+        blocks = data.valid_blocks;
+      } else {
+        blocks = [
+          'Academic Block 1', 'Academic Block 2', 'Academic Block 4', 'Academic Block 7', 'Academic Block 8', 'Academic Block 12',
+          'Admin Block', 'Block 3', 'Block-6', 'Block 9', 'Block 10', 'Block 11', 'Block-11', 'Block 13', 'Block 14',
+          'City Office', 'University Block'
+        ];
+      }
 
-      let locationSectionHtml = '';
-      let submitButtonHtml = '';
-      let formInputsHtml = '';
-
+      // Match rawBlock with database blocks
+      let matchedBlock = '';
       if (hasBlock) {
-        locationSectionHtml = `
-          <div class="draft-field">
-            <strong>Location:</strong>
-            <div style="font-weight: 600; color: #1e293b;">
-              ${escapeHtml(rawBlock)}${t.room_no ? ' · Room ' + escapeHtml(t.room_no) : ''}
-            </div>
+        const rawLower = rawBlock.toLowerCase();
+        matchedBlock = blocks.find(b => b.toLowerCase() === rawLower) || '';
+        if (!matchedBlock) {
+          if (rawLower.includes('1st year') || rawLower.includes('first year')) {
+            matchedBlock = blocks.find(b => b.toLowerCase().includes('academic block 1')) || blocks[0];
+          } else if (rawLower.includes('admin')) {
+            matchedBlock = blocks.find(b => b.toLowerCase().includes('admin')) || '';
+          } else if (rawLower.includes('university') || rawLower.includes('biotech')) {
+            matchedBlock = blocks.find(b => b.toLowerCase().includes('university')) || '';
+          } else {
+            matchedBlock = blocks.find(b => rawLower.includes(b.toLowerCase()) || b.toLowerCase().includes(rawLower)) || rawBlock;
+          }
+        }
+      }
+
+      const activeBlock = matchedBlock || '';
+      const rawRoom = (t.room_no || '').trim();
+
+      // Find rooms for this block if matchedBlock
+      let initialRooms = [];
+      if (activeBlock && cachedLocationsData && Array.isArray(cachedLocationsData.locations)) {
+        initialRooms = cachedLocationsData.locations.filter(l => (l.block || '').toLowerCase() === activeBlock.toLowerCase());
+      }
+
+      // Find matched initial location_id
+      let initialLocId = '';
+      if (initialRooms.length > 0) {
+        if (rawRoom) {
+          const matchedRoom = initialRooms.find(r => 
+            (r.room_no || '').toLowerCase() === rawRoom.toLowerCase() || 
+            (r.room_no || '').toLowerCase().includes(rawRoom.toLowerCase())
+          );
+          if (matchedRoom) {
+            initialLocId = matchedRoom.id;
+          } else {
+            initialLocId = initialRooms[0].id;
+          }
+        } else {
+          initialLocId = initialRooms[0].id;
+        }
+      }
+
+      const blockOptionsHtml = blocks.map(b => {
+        const isSel = (activeBlock && b.toLowerCase() === activeBlock.toLowerCase()) ? 'selected' : '';
+        return `<option value="${escapeHtml(b)}" ${isSel}>${escapeHtml(b)}</option>`;
+      }).join('');
+
+      let roomOptionsHtml = '<option value="">-- Select Room / Lab (Optional) --</option>';
+      if (initialRooms.length > 0) {
+        roomOptionsHtml += initialRooms.map(r => {
+          const isSel = (initialLocId && String(r.id) === String(initialLocId)) ? 'selected' : '';
+          const label = `${r.room_no || 'Room'}${r.name ? ' — ' + r.name : ''}${r.floor ? ' (' + r.floor + ')' : ''}`;
+          return `<option value="${r.id}" data-room="${escapeHtml(r.room_no || '')}" ${isSel}>${escapeHtml(label)}</option>`;
+        }).join('');
+      }
+
+      const isConfirmedReady = Boolean(activeBlock);
+
+      const locationSectionHtml = `
+        <div class="draft-location-box">
+          <div class="draft-location-box-title">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+            <span>Campus Location (from Database)</span>
           </div>
-        `;
-        formInputsHtml = `
-          <input type="hidden" name="block" value="${escapeHtml(rawBlock)}">
-          <input type="hidden" name="room_no" value="${escapeHtml(t.room_no || '')}">
-          <input type="hidden" name="description" value="${escapeHtml(t.description || '')}">
-        `;
+          <select id="${cardId}-block-select" class="draft-select-block" onchange="window.onDraftBlockSelectChange('${cardId}')" required>
+            <option value="">-- Select Campus Block (Required) * --</option>
+            ${blockOptionsHtml}
+          </select>
+          <select id="${cardId}-room-select" class="draft-select-room" onchange="window.onDraftLocationChange('${cardId}')" ${initialRooms.length > 0 ? '' : 'disabled'}>
+            ${roomOptionsHtml}
+          </select>
+        </div>
+      `;
+
+      const formInputsHtml = `
+        <input type="hidden" id="${cardId}-hidden-loc-id" name="location_id" value="${escapeHtml(String(initialLocId || ''))}">
+        <input type="hidden" id="${cardId}-hidden-block" name="block" value="${escapeHtml(activeBlock)}">
+        <input type="hidden" id="${cardId}-hidden-room" name="room_no" value="${escapeHtml(rawRoom)}">
+        <input type="hidden" id="${cardId}-hidden-desc" name="description" data-orig-desc="${escapeHtml(t.description || '')}" value="${escapeHtml(t.description || '')}">
+      `;
+
+      let submitButtonHtml = '';
+      if (isConfirmedReady) {
         submitButtonHtml = `
-          <button type="submit" class="btn-confirm-ticket">
+          <button id="${cardId}-btn" type="submit" class="btn-confirm-ticket">
             Confirm &amp; Create Ticket
           </button>
         `;
       } else {
-        locationSectionHtml = `
-          <div class="draft-location-box">
-            <div class="draft-location-box-title">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-              <span>Location Required</span>
-            </div>
-            <select id="${cardId}-block-select" class="draft-select-block" onchange="window.onDraftLocationChange('${cardId}')" required>
-              <option value="">-- Select Campus Block (Required) * --</option>
-              ${blocks.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('')}
-            </select>
-            <input id="${cardId}-room-input" type="text" class="draft-input-room" placeholder="Room / Lab No. (e.g. 204, LH-1) — Optional" oninput="window.onDraftLocationChange('${cardId}')" />
-          </div>
-        `;
-        formInputsHtml = `
-          <input type="hidden" id="${cardId}-hidden-block" name="block" value="">
-          <input type="hidden" id="${cardId}-hidden-room" name="room_no" value="">
-          <input type="hidden" id="${cardId}-hidden-desc" name="description" data-orig-desc="${escapeHtml(t.description || '')}" value="${escapeHtml(t.description || '')}">
-        `;
         submitButtonHtml = `
           <button id="${cardId}-btn" type="submit" class="btn-confirm-ticket" disabled="disabled" style="opacity: 0.55; cursor: not-allowed; background: #94a3b8; box-shadow: none;">
             Select Block to Confirm
@@ -1130,27 +1211,78 @@
     appendChatbotMessage('assistant', formatMarkdown(data.message), sourceLabel);
   }
 
+  window.onDraftBlockSelectChange = function(cardId) {
+    const selBlock = document.getElementById(cardId + '-block-select');
+    const selRoom = document.getElementById(cardId + '-room-select');
+    if (!selBlock || !selRoom) return;
+
+    const blockVal = selBlock.value.trim();
+    selRoom.innerHTML = '<option value="">-- Select Room / Lab (Optional) --</option>';
+
+    if (blockVal && cachedLocationsData && Array.isArray(cachedLocationsData.locations)) {
+      const blockRooms = cachedLocationsData.locations.filter(l => 
+        (l.block || '').toLowerCase() === blockVal.toLowerCase()
+      );
+      if (blockRooms.length > 0) {
+        blockRooms.forEach(r => {
+          const opt = document.createElement('option');
+          opt.value = r.id;
+          opt.setAttribute('data-room', r.room_no || '');
+          const label = `${r.room_no || 'Room'}${r.name ? ' — ' + r.name : ''}${r.floor ? ' (' + r.floor + ')' : ''}`;
+          opt.textContent = label;
+          selRoom.appendChild(opt);
+        });
+        selRoom.disabled = false;
+      } else {
+        selRoom.disabled = true;
+      }
+    } else {
+      selRoom.disabled = true;
+    }
+
+    window.onDraftLocationChange(cardId);
+  };
+
   window.onDraftLocationChange = function(cardId) {
-    const sel = document.getElementById(cardId + '-block-select');
-    const roomInp = document.getElementById(cardId + '-room-input');
+    const selBlock = document.getElementById(cardId + '-block-select');
+    const selRoom = document.getElementById(cardId + '-room-select');
+    const hiddenLocId = document.getElementById(cardId + '-hidden-loc-id');
     const hiddenBlock = document.getElementById(cardId + '-hidden-block');
     const hiddenRoom = document.getElementById(cardId + '-hidden-room');
     const hiddenDesc = document.getElementById(cardId + '-hidden-desc');
     const btn = document.getElementById(cardId + '-btn');
-    if (!sel || !btn) return;
+    if (!selBlock || !btn) return;
 
-    const blockVal = sel.value.trim();
-    const roomVal = roomInp ? roomInp.value.trim() : '';
+    const blockVal = selBlock.value.trim();
+    let roomVal = '';
+    let locId = '';
+
+    if (selRoom && selRoom.value) {
+      locId = selRoom.value;
+      const opt = selRoom.options[selRoom.selectedIndex];
+      roomVal = opt ? (opt.getAttribute('data-room') || opt.text) : '';
+    }
 
     if (blockVal) {
       if (hiddenBlock) hiddenBlock.value = blockVal;
       if (hiddenRoom) hiddenRoom.value = roomVal;
+
+      // If room was not selected, default locId to the first room of this block from cachedLocationsData
+      if (!locId && cachedLocationsData && Array.isArray(cachedLocationsData.locations)) {
+        const matchingLoc = cachedLocationsData.locations.find(l => 
+          (l.block || '').toLowerCase() === blockVal.toLowerCase()
+        );
+        if (matchingLoc) locId = String(matchingLoc.id);
+      }
+      if (hiddenLocId) hiddenLocId.value = locId || '';
+
       if (hiddenDesc) {
         const origDesc = hiddenDesc.getAttribute('data-orig-desc') || hiddenDesc.value;
         hiddenDesc.value = roomVal
           ? (origDesc + '\nLocation: ' + blockVal + ' - Room ' + roomVal)
           : (origDesc + '\nLocation: ' + blockVal);
       }
+
       btn.removeAttribute('disabled');
       btn.style.opacity = '1';
       btn.style.cursor = 'pointer';
@@ -1159,6 +1291,8 @@
       btn.innerHTML = 'Confirm &amp; Create Ticket';
     } else {
       if (hiddenBlock) hiddenBlock.value = '';
+      if (hiddenRoom) hiddenRoom.value = '';
+      if (hiddenLocId) hiddenLocId.value = '';
       btn.setAttribute('disabled', 'disabled');
       btn.style.opacity = '0.55';
       btn.style.cursor = 'not-allowed';
@@ -1168,5 +1302,8 @@
     }
   };
 
-  document.addEventListener('DOMContentLoaded', loadChatbotRecentTickets);
+  document.addEventListener('DOMContentLoaded', () => {
+    loadCampusLocations();
+    loadChatbotRecentTickets();
+  });
 </script>

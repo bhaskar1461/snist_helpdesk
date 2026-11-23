@@ -172,3 +172,41 @@ class TestTicketLifecycle:
         demo_db.update_ticket_status(ticket_id, actor=user_ca, status="RESOLVED", remarks="Resolved safely during outage")
         resolved_ticket = demo_db.get_ticket(ticket_id)
         assert resolved_ticket["status"] == "RESOLVED"
+
+    def test_life_06_location_and_room_database_resolution(self, demo_db, faculty_client):
+        """LIFE-06: Ticket creation with location_id or block/room properly resolves and populates database location."""
+        # Seed test locations
+        GLOBAL_DB_STATE.tables["location"] = [
+            {"id": 1, "block": "Academic Block 1", "floor": "1st Floor", "room_no": "1202", "name": "EDC Lab", "org_id": "2000"},
+            {"id": 2, "block": "Academic Block 1", "floor": "1st Floor", "room_no": "1203", "name": "Classroom", "org_id": "2000"},
+            {"id": 3, "block": "Admin Block", "floor": "Ground Floor", "room_no": "G01", "name": "Principal Office", "org_id": "2000"},
+        ]
+
+        # 1. Create with location_id
+        t1_id = demo_db.create_ticket(
+            title="Light issue in EDC Lab",
+            description="Tube light flickering",
+            category_id=1,
+            created_by=7,
+            org_id="2000",
+            location_id=1,
+            block="Academic Block 1"
+        )
+        t1 = demo_db.get_ticket(t1_id)
+        assert t1["location_id"] == 1
+        assert t1["location_block"] == "Academic Block 1"
+        assert t1["location_room_no"] == "1202"
+
+        # 2. Create with description containing Location: 1st year block (auto-resolves to Academic Block 1)
+        t2_id = demo_db.create_ticket(
+            title="Fan not working",
+            description="Speed regulator stuck\nLocation: 1st year block - Room 1203",
+            category_id=1,
+            created_by=7,
+            org_id="2000"
+        )
+        t2 = demo_db.get_ticket(t2_id)
+        assert t2["location_id"] == 2
+        assert t2["location_block"] == "Academic Block 1"
+        assert t2["location_room_no"] == "1203"
+
