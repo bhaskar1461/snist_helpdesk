@@ -26,6 +26,8 @@ CORE_TABLES = [
     "helpdesk_ticket_activity",
     "helpdesk_ticket_notes",
     "helpdesk_audit_events",
+    "chatbot_issue_templates",
+    "chatbot_query_cache",
 ]
 
 def check_parity():

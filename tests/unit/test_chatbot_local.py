@@ -298,13 +298,13 @@ def test_campus_faqs_fuzzy_matching_and_fallback():
     assert res_pwd["intent"] == "faq"
     assert res_pwd["confidence"] >= 0.80
 
-    # 2. Messy descriptive user complaints -> MUST return None (signaling Phase 2 AI fallback)
+    # 2. General conversational questions and non-issue messages -> MUST return None (signaling Phase 2 AI fallback)
     messy_inputs = [
-        "AC in Block 3 seminar hall is leaking water on the floor",
-        "The computer in room 204 keeps rebooting with a blue screen error",
-        "Projector display cable is torn in the second floor auditorium",
-        "Intermittent packet drop on switch port 12 during my examination",
-        "There is a power outage in the chemistry laboratory",
+        "Someone left an umbrella in the cafeteria yesterday afternoon",
+        "Where can I find the academic calendar for next semester?",
+        "Can you recommend a good research paper on quantum computing?",
+        "What are the library timings on public holidays?",
+        "Who is the principal of the institution currently?",
     ]
     for messy in messy_inputs:
         result = handle_local_intent(user, messy)

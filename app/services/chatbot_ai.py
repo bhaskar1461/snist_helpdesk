@@ -154,8 +154,8 @@ def generate_ai_response(
     """
     start_time = time.time()
 
-    # 0. If AI_PROVIDER is set to 'openrouter', prioritize OpenRouter
-    if os.getenv("AI_PROVIDER", "").lower() == "openrouter" and os.getenv("OPENROUTER_API_KEY"):
+    # 0. If AI_PROVIDER is set to 'openrouter', prioritize OpenRouter (unless a mock client was injected for testing)
+    if client is None and os.getenv("AI_PROVIDER", "").lower() == "openrouter" and os.getenv("OPENROUTER_API_KEY"):
         logger.info("Using OpenRouter as primary AI provider.")
         openrouter_res = generate_openrouter_response(
             message=message,
@@ -271,7 +271,7 @@ def generate_ai_response(
                 break
 
     # 5. OpenRouter AI Fallback
-    if os.getenv("OPENROUTER_API_KEY"):
+    if client is None and os.getenv("OPENROUTER_API_KEY"):
         remaining_timeout = max(3.0, timeout - (time.time() - start_time))
         logger.info("Falling back to OpenRouter AI (budget: %.2fs)", remaining_timeout)
         openrouter_res = generate_openrouter_response(

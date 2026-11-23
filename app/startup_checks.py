@@ -23,6 +23,8 @@ CORE_HELPDESK_TABLES = (
     "helpdesk_ticket_activity",
     "helpdesk_ticket_notes",
     "helpdesk_audit_events",
+    "chatbot_issue_templates",
+    "chatbot_query_cache",
 )
 
 INSTITUTIONAL_VIEWS = (
@@ -146,9 +148,9 @@ def check_database(
             return cur.fetchall()
 
     try:
-        # 3. Schema Presence: 8 Core Helpdesk Tables
+        # 3. Schema Presence: 10 Core Application Tables
         try:
-            tbl_rows = run_query("SHOW TABLES LIKE 'helpdesk_%'")
+            tbl_rows = run_query("SHOW TABLES")
             existing_tables = set()
             for r in tbl_rows:
                 # Row may be dict {"Tables_in_...": "tbl"} or tuple

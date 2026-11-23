@@ -101,6 +101,12 @@ def get_block_aliases(block_str: str) -> list[str]:
                 aliases.add(f"block-{roman}")
                 aliases.add(f"academic block {roman}")
                 aliases.add(f"academic block-{roman}")
+            if num == 1:
+                aliases.update([
+                    "1st year block", "first year block", "1st year", "first year",
+                    "academic block 1", "academic block-1", "academic block i",
+                    "block 1", "block-1", "block-i", "block i"
+                ])
 
     if "admin" in raw:
         aliases.update(["admin block", "admin", "administrative block", "administration"])
@@ -113,12 +119,6 @@ def get_block_aliases(block_str: str) -> list[str]:
     if "canteen" in raw:
         aliases.update(["canteen", "cafeteria"])
     if "1st year" in raw or "first year" in raw:
-        aliases.update([
-            "1st year block", "first year block", "1st year", "first year",
-            "academic block 1", "academic block-1", "academic block i",
-            "block 1", "block-1", "block-i", "block i"
-        ])
-    if "academic block 1" in raw or "block 1" in raw or "block-1" in raw or "block-i" in raw or "block i" in raw:
         aliases.update([
             "1st year block", "first year block", "1st year", "first year",
             "academic block 1", "academic block-1", "academic block i",
