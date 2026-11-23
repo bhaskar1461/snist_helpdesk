@@ -734,13 +734,43 @@
   let cachedLocationsData = null;
 
   async function loadCampusLocations() {
-    if (cachedLocationsData) return cachedLocationsData;
+    if (cachedLocationsData && Array.isArray(cachedLocationsData.locations) && cachedLocationsData.locations.length > 0) {
+      return cachedLocationsData;
+    }
     try {
       const resp = await fetch('/api/locations', {
         headers: { 'Accept': 'application/json' }
       });
       if (resp.ok) {
-        cachedLocationsData = await resp.json();
+        const data = await resp.json();
+        if (data && Array.isArray(data.locations)) {
+          cachedLocationsData = data;
+        } else if (Array.isArray(data)) {
+          const blks = [...new Set(data.map(l => l.block).filter(Boolean))].sort();
+          cachedLocationsData = { blocks: blks, locations: data, grouped: {} };
+        } else if (data && typeof data === 'object') {
+          const blks = Object.keys(data);
+          const flat = [];
+          blks.forEach(b => {
+            if (typeof data[b] === 'object' && data[b] !== null) {
+              Object.keys(data[b]).forEach(f => {
+                const rms = data[b][f];
+                if (Array.isArray(rms)) {
+                  rms.forEach(r => flat.push({ id: r.id, block: b, floor: f, room_no: r.room_no, name: r.name }));
+                }
+              });
+            }
+          });
+          cachedLocationsData = { blocks: blks, locations: flat, grouped: data };
+        }
+
+        // Auto-refresh any draft cards already visible in chat
+        document.querySelectorAll('.draft-select-block').forEach(sel => {
+          const cid = sel.id.replace('-block-select', '');
+          if (cid && window.onDraftBlockSelectChange) {
+            window.onDraftBlockSelectChange(cid);
+          }
+        });
       }
     } catch (e) {
       console.warn('Failed to load campus locations:', e);
@@ -1020,8 +1050,8 @@
 
   function renderChatbotResponse(data) {
     let sourceLabel = '';
-    if (data.source === 'local') sourceLabel = 'Resolved locally (Instant)';
-    else if (data.source === 'cache') sourceLabel = 'Cached campus answer';
+    if (data.source === 'local' || data.source === 'local_db') sourceLabel = 'Resolved locally (Instant)';
+    else if (data.source === 'cache' || data.source === 'db_cache') sourceLabel = 'Cached campus answer';
     else if (data.source === 'ai') sourceLabel = `AI Generated (${data.model_used || 'Gemini'})`;
 
     // 1. Ticket Draft Card
@@ -1070,6 +1100,18 @@
 
       const activeBlock = matchedBlock || '';
       const rawRoom = (t.room_no || '').trim();
+      const rawFloor = (t.floor || '').trim();
+
+      // Extract floorHint from t.floor or description
+      let floorHint = (rawFloor || '').toLowerCase();
+      const descLower = (t.description || '').toLowerCase();
+      if (!floorHint) {
+        if (descLower.includes('ground') || descLower.includes('gf')) floorHint = 'ground';
+        else if (descLower.includes('1st') || descLower.includes('first')) floorHint = '1st';
+        else if (descLower.includes('2nd') || descLower.includes('second')) floorHint = '2nd';
+        else if (descLower.includes('3rd') || descLower.includes('third')) floorHint = '3rd';
+        else if (descLower.includes('4th') || descLower.includes('fourth')) floorHint = '4th';
+      }
 
       // Find rooms for this block if matchedBlock
       let initialRooms = [];
@@ -1077,21 +1119,34 @@
         initialRooms = cachedLocationsData.locations.filter(l => (l.block || '').toLowerCase() === activeBlock.toLowerCase());
       }
 
+      // Sort matching floor rooms to top if floorHint present
+      if (initialRooms.length > 0 && floorHint) {
+        initialRooms.sort((a, b) => {
+          const aMatch = (a.floor || '').toLowerCase().includes(floorHint) ? 1 : 0;
+          const bMatch = (b.floor || '').toLowerCase().includes(floorHint) ? 1 : 0;
+          if (aMatch !== bMatch) return bMatch - aMatch;
+          return (a.room_no || '').localeCompare(b.room_no || '', undefined, { numeric: true });
+        });
+      }
+
       // Find matched initial location_id
       let initialLocId = '';
       if (initialRooms.length > 0) {
+        let matchedRoom = null;
         if (rawRoom) {
-          const matchedRoom = initialRooms.find(r => 
+          matchedRoom = initialRooms.find(r => 
             (r.room_no || '').toLowerCase() === rawRoom.toLowerCase() || 
             (r.room_no || '').toLowerCase().includes(rawRoom.toLowerCase())
           );
-          if (matchedRoom) {
-            initialLocId = matchedRoom.id;
-          } else {
-            initialLocId = initialRooms[0].id;
-          }
-        } else {
-          initialLocId = initialRooms[0].id;
+        }
+        if (!matchedRoom && floorHint) {
+          matchedRoom = initialRooms.find(r => (r.floor || '').toLowerCase().includes(floorHint));
+        }
+        if (!matchedRoom) {
+          matchedRoom = initialRooms[0];
+        }
+        if (matchedRoom) {
+          initialLocId = matchedRoom.id;
         }
       }
 
@@ -1105,7 +1160,7 @@
         roomOptionsHtml += initialRooms.map(r => {
           const isSel = (initialLocId && String(r.id) === String(initialLocId)) ? 'selected' : '';
           const label = `${r.room_no || 'Room'}${r.name ? ' — ' + r.name : ''}${r.floor ? ' (' + r.floor + ')' : ''}`;
-          return `<option value="${r.id}" data-room="${escapeHtml(r.room_no || '')}" ${isSel}>${escapeHtml(label)}</option>`;
+          return `<option value="${r.id}" data-room="${escapeHtml(r.room_no || '')}" data-floor="${escapeHtml(r.floor || '')}" ${isSel}>${escapeHtml(label)}</option>`;
         }).join('');
       }
 
@@ -1121,7 +1176,7 @@
             <option value="">-- Select Campus Block (Required) * --</option>
             ${blockOptionsHtml}
           </select>
-          <select id="${cardId}-room-select" class="draft-select-room" onchange="window.onDraftLocationChange('${cardId}')" ${initialRooms.length > 0 ? '' : 'disabled'}>
+          <select id="${cardId}-room-select" class="draft-select-room" data-floor="${escapeHtml(floorHint)}" onchange="window.onDraftLocationChange('${cardId}')" ${activeBlock ? '' : 'disabled'}>
             ${roomOptionsHtml}
           </select>
         </div>
@@ -1130,6 +1185,7 @@
       const formInputsHtml = `
         <input type="hidden" id="${cardId}-hidden-loc-id" name="location_id" value="${escapeHtml(String(initialLocId || ''))}">
         <input type="hidden" id="${cardId}-hidden-block" name="block" value="${escapeHtml(activeBlock)}">
+        <input type="hidden" id="${cardId}-hidden-floor" name="floor" value="${escapeHtml(rawFloor || '')}">
         <input type="hidden" id="${cardId}-hidden-room" name="room_no" value="${escapeHtml(rawRoom)}">
         <input type="hidden" id="${cardId}-hidden-desc" name="description" data-orig-desc="${escapeHtml(t.description || '')}" value="${escapeHtml(t.description || '')}">
       `;
@@ -1183,6 +1239,16 @@
         </div>
       `;
       appendChatbotMessage('assistant', cardHtml, sourceLabel);
+
+      // Immediately populate room dropdown options and select best room
+      setTimeout(async () => {
+        if (!cachedLocationsData || !Array.isArray(cachedLocationsData.locations) || cachedLocationsData.locations.length === 0) {
+          await loadCampusLocations();
+        }
+        if (window.onDraftBlockSelectChange) {
+          window.onDraftBlockSelectChange(cardId, floorHint);
+        }
+      }, 30);
       return;
     }
 
@@ -1211,7 +1277,7 @@
     appendChatbotMessage('assistant', formatMarkdown(data.message), sourceLabel);
   }
 
-  window.onDraftBlockSelectChange = function(cardId) {
+  window.onDraftBlockSelectChange = async function(cardId, floorHintOverride) {
     const selBlock = document.getElementById(cardId + '-block-select');
     const selRoom = document.getElementById(cardId + '-room-select');
     if (!selBlock || !selRoom) return;
@@ -1219,25 +1285,70 @@
     const blockVal = selBlock.value.trim();
     selRoom.innerHTML = '<option value="">-- Select Room / Lab (Optional) --</option>';
 
+    if (!cachedLocationsData || !Array.isArray(cachedLocationsData.locations) || cachedLocationsData.locations.length === 0) {
+      await loadCampusLocations();
+    }
+
     if (blockVal && cachedLocationsData && Array.isArray(cachedLocationsData.locations)) {
-      const blockRooms = cachedLocationsData.locations.filter(l => 
+      let blockRooms = cachedLocationsData.locations.filter(l => 
         (l.block || '').toLowerCase() === blockVal.toLowerCase()
       );
+
+      // Determine floorHint from attribute, parameter, or message description
+      const hiddenDesc = document.getElementById(cardId + '-hidden-desc');
+      const descText = (hiddenDesc ? (hiddenDesc.getAttribute('data-orig-desc') || hiddenDesc.value) : '').toLowerCase();
+      const cardFloor = selRoom.getAttribute('data-floor') || floorHintOverride || '';
+      let floorHint = (cardFloor || '').toLowerCase();
+      if (!floorHint) {
+        if (descText.includes('ground') || descText.includes('gf')) floorHint = 'ground';
+        else if (descText.includes('1st') || descText.includes('first')) floorHint = '1st';
+        else if (descText.includes('2nd') || descText.includes('second')) floorHint = '2nd';
+        else if (descText.includes('3rd') || descText.includes('third')) floorHint = '3rd';
+        else if (descText.includes('4th') || descText.includes('fourth')) floorHint = '4th';
+      }
+
       if (blockRooms.length > 0) {
+        // Prioritize rooms matching floor to top
+        if (floorHint) {
+          blockRooms.sort((a, b) => {
+            const aMatch = (a.floor || '').toLowerCase().includes(floorHint) ? 1 : 0;
+            const bMatch = (b.floor || '').toLowerCase().includes(floorHint) ? 1 : 0;
+            if (aMatch !== bMatch) return bMatch - aMatch;
+            return (a.room_no || '').localeCompare(b.room_no || '', undefined, { numeric: true });
+          });
+        }
+
         blockRooms.forEach(r => {
           const opt = document.createElement('option');
           opt.value = r.id;
           opt.setAttribute('data-room', r.room_no || '');
+          opt.setAttribute('data-floor', r.floor || '');
           const label = `${r.room_no || 'Room'}${r.name ? ' — ' + r.name : ''}${r.floor ? ' (' + r.floor + ')' : ''}`;
           opt.textContent = label;
           selRoom.appendChild(opt);
         });
+
+        // Select initial matching room if user specified a room or floor
+        const hiddenRoom = document.getElementById(cardId + '-hidden-room');
+        const targetRoom = (hiddenRoom ? hiddenRoom.value : '').trim().toLowerCase();
+        let bestMatch = null;
+        if (targetRoom) {
+          bestMatch = blockRooms.find(r => (r.room_no || '').toLowerCase() === targetRoom);
+        }
+        if (!bestMatch && floorHint) {
+          bestMatch = blockRooms.find(r => (r.floor || '').toLowerCase().includes(floorHint));
+        }
+
+        if (bestMatch) {
+          selRoom.value = bestMatch.id;
+        }
+
         selRoom.disabled = false;
       } else {
         selRoom.disabled = true;
       }
     } else {
-      selRoom.disabled = true;
+      selRoom.disabled = !blockVal;
     }
 
     window.onDraftLocationChange(cardId);
@@ -1249,18 +1360,21 @@
     const hiddenLocId = document.getElementById(cardId + '-hidden-loc-id');
     const hiddenBlock = document.getElementById(cardId + '-hidden-block');
     const hiddenRoom = document.getElementById(cardId + '-hidden-room');
+    const hiddenFloor = document.getElementById(cardId + '-hidden-floor');
     const hiddenDesc = document.getElementById(cardId + '-hidden-desc');
     const btn = document.getElementById(cardId + '-btn');
     if (!selBlock || !btn) return;
 
     const blockVal = selBlock.value.trim();
     let roomVal = '';
+    let floorVal = '';
     let locId = '';
 
     if (selRoom && selRoom.value) {
       locId = selRoom.value;
       const opt = selRoom.options[selRoom.selectedIndex];
       roomVal = opt ? (opt.getAttribute('data-room') || opt.text) : '';
+      floorVal = opt ? (opt.getAttribute('data-floor') || '') : '';
     }
 
     if (blockVal) {
@@ -1272,15 +1386,20 @@
         const matchingLoc = cachedLocationsData.locations.find(l => 
           (l.block || '').toLowerCase() === blockVal.toLowerCase()
         );
-        if (matchingLoc) locId = String(matchingLoc.id);
+        if (matchingLoc) {
+          locId = String(matchingLoc.id);
+          if (!floorVal && matchingLoc.floor) floorVal = matchingLoc.floor;
+        }
       }
       if (hiddenLocId) hiddenLocId.value = locId || '';
+      if (hiddenFloor && floorVal) hiddenFloor.value = floorVal;
 
       if (hiddenDesc) {
         const origDesc = hiddenDesc.getAttribute('data-orig-desc') || hiddenDesc.value;
-        hiddenDesc.value = roomVal
-          ? (origDesc + '\nLocation: ' + blockVal + ' - Room ' + roomVal)
-          : (origDesc + '\nLocation: ' + blockVal);
+        let locTag = 'Location: ' + blockVal;
+        if (floorVal) locTag += ' (' + floorVal + ')';
+        if (roomVal) locTag += ' - Room ' + roomVal;
+        hiddenDesc.value = origDesc + '\n' + locTag;
       }
 
       btn.removeAttribute('disabled');
@@ -1292,6 +1411,7 @@
     } else {
       if (hiddenBlock) hiddenBlock.value = '';
       if (hiddenRoom) hiddenRoom.value = '';
+      if (hiddenFloor) hiddenFloor.value = '';
       if (hiddenLocId) hiddenLocId.value = '';
       btn.setAttribute('disabled', 'disabled');
       btn.style.opacity = '0.55';

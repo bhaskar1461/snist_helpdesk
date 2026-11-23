@@ -52,6 +52,9 @@ def create_ticket_for_role():
         if block and block.lower() in ("campus", "general", "all blocks", "all", "snist", "main campus", "n/a", "none"):
             block = None
         room_no = request.form.get("room_no", "").strip() or None
+        floor = request.form.get("floor", "").strip() or None
+        if not location_id and (block or room_no or floor):
+            location_id = demo_db.resolve_location_id(block=block, room_no=room_no, floor=floor, org_id=user["org_id"])
         if room_no and f"Room {room_no}" not in description and f"room {room_no}" not in description.lower():
             loc_tag = f"Location: {block} - Room {room_no}" if block else f"Room: {room_no}"
             description = f"{description}\n{loc_tag}".strip()

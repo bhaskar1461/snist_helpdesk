@@ -2468,17 +2468,43 @@ class DemoDbService(BaseMySQLService):
             {"id": 3, "block": "Academic Block 2", "floor": "1st Floor", "room_no": "1201", "name": "Computer Lab"},
         ]
 
-    def resolve_location_id(self, block: str | None = None, room_no: str | None = None, org_id: str = "2000") -> int | None:
+    def resolve_location_id(self, block: str | None = None, room_no: str | None = None, floor: str | None = None, org_id: str = "2000") -> int | None:
         """
         Query the database location table to find the matching location_id
-        based on block and/or room_no.
+        based on block, floor, and/or room_no.
         """
-        if not block and not room_no:
+        if not block and not room_no and not floor:
             return None
 
         org_id = str(org_id or "2000").strip()
 
-        # Step 1: Match both block and room_no if both provided
+        # Step 1: Match block, floor, and room_no if all provided
+        if block and floor and room_no:
+            aliases = get_block_aliases(block)
+            clean_room = str(room_no).strip().lower()
+            clean_floor = str(floor).strip().lower()
+            if aliases:
+                placeholders = ", ".join(["%s"] * len(aliases))
+                sql = f"""
+                    SELECT id FROM {self.inst_prefix}location
+                    WHERE LOWER(block) IN ({placeholders})
+                      AND LOWER(floor) LIKE %s
+                      AND (LOWER(room_no) = %s OR LOWER(room_no) LIKE %s OR LOWER(name) LIKE %s)
+                      AND (CAST(ORG_ID AS CHAR) = %s OR ORG_ID IS NULL OR ORG_ID = '')
+                    ORDER BY id ASC
+                    LIMIT 1
+                """
+                params = aliases + [f"%{clean_floor}%", clean_room, f"%{clean_room}%", f"%{clean_room}%", org_id]
+                try:
+                    with self.connection() as conn, conn.cursor() as cur:
+                        cur.execute(sql, params)
+                        row = cur.fetchone()
+                        if row:
+                            return row["id"]
+                except Exception as exc:
+                    log.warning("resolve_location_id block+floor+room error: %s", exc)
+
+        # Step 2: Match both block and room_no if both provided
         if block and room_no:
             aliases = get_block_aliases(block)
             clean_room = str(room_no).strip().lower()
@@ -2502,7 +2528,30 @@ class DemoDbService(BaseMySQLService):
                 except Exception as exc:
                     log.warning("resolve_location_id block+room error: %s", exc)
 
-        # Step 2: Match room_no alone if provided
+        # Step 3: Match block and floor if room not provided
+        if block and floor:
+            aliases = get_block_aliases(block)
+            clean_floor = str(floor).strip().lower()
+            if aliases:
+                placeholders = ", ".join(["%s"] * len(aliases))
+                sql = f"""
+                    SELECT id FROM {self.inst_prefix}location
+                    WHERE LOWER(block) IN ({placeholders})
+                      AND LOWER(floor) LIKE %s
+                      AND (CAST(ORG_ID AS CHAR) = %s OR ORG_ID IS NULL OR ORG_ID = '')
+                    ORDER BY id ASC
+                    LIMIT 1
+                """
+                try:
+                    with self.connection() as conn, conn.cursor() as cur:
+                        cur.execute(sql, aliases + [f"%{clean_floor}%", org_id])
+                        row = cur.fetchone()
+                        if row:
+                            return row["id"]
+                except Exception as exc:
+                    log.warning("resolve_location_id block+floor error: %s", exc)
+
+        # Step 4: Match room_no alone if provided
         if room_no:
             clean_room = str(room_no).strip().lower()
             sql = f"""
@@ -2521,7 +2570,7 @@ class DemoDbService(BaseMySQLService):
             except Exception as exc:
                 log.warning("resolve_location_id room only error: %s", exc)
 
-        # Step 3: Match block alone
+        # Step 5: Match block alone
         if block:
             aliases = get_block_aliases(block)
             if aliases:
@@ -2575,24 +2624,29 @@ class DemoDbService(BaseMySQLService):
         if not block_name and block:
             block_name = str(block).strip()
 
-        # If location_id is omitted, try resolving location_id from block, room_no, or description
+        # If location_id is omitted, try resolving location_id from block, room_no, floor, or description
         if not location_id:
             cand_block = block_name or block
             cand_room = None
-            if description and "Location:" in description:
-                loc_match = re.search(r"Location:\s*([^\r\n]+)", description, re.IGNORECASE)
-                if loc_match:
-                    loc_text = loc_match.group(1).strip()
-                    if " - room " in loc_text.lower() or " · room " in loc_text.lower() or " room " in loc_text.lower():
-                        parts = re.split(r"[\s·-]+room\s*", loc_text, flags=re.IGNORECASE)
-                        if len(parts) >= 2:
-                            cand_block = cand_block or parts[0].strip()
-                            cand_room = parts[1].strip()
-                    elif not cand_block:
-                        cand_block = loc_text
+            cand_floor = None
+            if description:
+                m_fl = re.search(r"\b(?:ground|groud|1st|first|2nd|second|3rd|third|4th|fourth)\s*(?:floor|flor|flr)?\b|\bgf\b", description, re.IGNORECASE)
+                if m_fl and ("floor" in m_fl.group(0).lower() or "flor" in m_fl.group(0).lower() or "flr" in m_fl.group(0).lower() or m_fl.group(0).lower() in ("gf", "ground")):
+                    cand_floor = m_fl.group(0).strip()
+                if "Location:" in description:
+                    loc_match = re.search(r"Location:\s*([^\r\n]+)", description, re.IGNORECASE)
+                    if loc_match:
+                        loc_text = loc_match.group(1).strip()
+                        if " - room " in loc_text.lower() or " · room " in loc_text.lower() or " room " in loc_text.lower():
+                            parts = re.split(r"[\s·-]+room\s*", loc_text, flags=re.IGNORECASE)
+                            if len(parts) >= 2:
+                                cand_block = cand_block or parts[0].strip()
+                                cand_room = parts[1].strip()
+                        elif not cand_block:
+                            cand_block = loc_text
 
-            if cand_block or cand_room:
-                resolved_id = self.resolve_location_id(block=cand_block, room_no=cand_room, org_id=org_id)
+            if cand_block or cand_room or cand_floor:
+                resolved_id = self.resolve_location_id(block=cand_block, room_no=cand_room, floor=cand_floor, org_id=org_id)
                 if resolved_id:
                     location_id = resolved_id
                     try:

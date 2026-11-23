@@ -310,13 +310,16 @@ def normalize_dept_name(val: str, org_id: str = "2000") -> str:
     val_str = str(val).strip()
     if val_str in BRANCH_ID_TO_DEPT:
         return BRANCH_ID_TO_DEPT[val_str]
-    depts = live_departments(org_id)
-    for d in depts:
-        d_id = str(d.get("id", "")).strip()
-        d_code = str(d.get("code", "")).strip()
-        d_name = str(d.get("name", "")).strip()
-        if val_str == d_id or val_str.lower() == d_code.lower() or val_str.lower() == d_name.lower():
-            return d_code or d_name
+    try:
+        depts = live_departments(org_id)
+        for d in depts:
+            d_id = str(d.get("id", "")).strip()
+            d_code = str(d.get("code", "")).strip()
+            d_name = str(d.get("name", "")).strip()
+            if val_str == d_id or val_str.lower() == d_code.lower() or val_str.lower() == d_name.lower():
+                return d_code or d_name
+    except Exception:
+        pass
     return val_str
 
 def departments_match(dept1: str, dept2: str, org_id: str = "2000") -> bool:

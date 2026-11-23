@@ -602,8 +602,9 @@ def create_ticket_for_role():
         location_id = safe_int(request.form.get("location_id", "0")) or None
         block = request.form.get("block", "").strip() or None
         room_no = request.form.get("room_no", "").strip() or None
-        if not location_id and (block or room_no):
-            location_id = demo_db.resolve_location_id(block=block, room_no=room_no, org_id=user["org_id"])
+        floor = request.form.get("floor", "").strip() or None
+        if not location_id and (block or room_no or floor):
+            location_id = demo_db.resolve_location_id(block=block, room_no=room_no, floor=floor, org_id=user["org_id"])
         if not category_id:
             flash("Category is required.", "error")
             return redirect(url_for("create_ticket_for_role"))
@@ -692,11 +693,11 @@ def api_locations():
             "block": block,
         })
     sorted_blocks = sorted(list(blocks_set), key=lambda x: (not x.startswith("Academic Block"), x))
-    return jsonify({
-        "blocks": sorted_blocks,
-        "grouped": grouped,
-        "locations": locations
-    })
+    res_dict = dict(grouped)
+    res_dict["blocks"] = sorted_blocks
+    res_dict["grouped"] = grouped
+    res_dict["locations"] = locations
+    return jsonify(res_dict)
 
 
 # Org label helper

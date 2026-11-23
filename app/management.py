@@ -678,14 +678,18 @@ def ca_assignments():
 @management_bp.route("/api/locations")
 @role_required("FACULTY", "CA", "HOD", "ADMIN", "SUPER_ADMIN")
 def api_locations():
-    from app import get_live_db
+    from app import get_live_db, get_demo_db
     from flask import jsonify
     live_db = get_live_db()
-    locations = live_db.fetch_locations()
+    demo_db = get_demo_db()
+    locations = live_db.fetch_locations() if (live_db and live_db.enabled) else (demo_db.fetch_locations() if demo_db else [])
     grouped = {}
+    blocks_set = set()
     for loc in locations:
         block = loc.get("block", "Unknown")
         floor = loc.get("floor", "Unknown")
+        if block and block != "Unknown":
+            blocks_set.add(block)
         if block not in grouped:
             grouped[block] = {}
         if floor not in grouped[block]:
@@ -694,8 +698,15 @@ def api_locations():
             "id": loc["id"],
             "room_no": loc.get("room_no", ""),
             "name": loc.get("name", ""),
+            "floor": floor,
+            "block": block,
         })
-    return jsonify(grouped)
+    sorted_blocks = sorted(list(blocks_set), key=lambda x: (not x.startswith("Academic Block"), x))
+    res_dict = dict(grouped)
+    res_dict["blocks"] = sorted_blocks
+    res_dict["grouped"] = grouped
+    res_dict["locations"] = locations
+    return jsonify(res_dict)
 
 
 @management_bp.route("/management/category-management/<int:category_id>/update", methods=["POST"])

@@ -481,46 +481,86 @@ def _match_campus_faq(clean_msg: str, threshold: float = 0.80) -> dict[str, Any]
     return None
 
 
-def extract_location(message: str, valid_blocks: list[str] | None = None) -> tuple[str, str]:
+def extract_location_details(message: str, valid_blocks: list[str] | None = None) -> dict[str, str]:
     """
-    Extract location_block and room_no from message using regex and known campus blocks.
-    Returns (block, room_no).
+    Extract location_block, floor, and room_no from message using regex,
+    block aliases, and common campus floor patterns.
     """
     block = ""
+    floor = ""
     room_no = ""
     msg_clean = message.strip()
+    raw_lower = msg_clean.lower()
 
-    # 1. Match against known valid blocks if provided
-    if valid_blocks:
+    # 1. Block alias checks (e.g. 1st year block -> Academic Block 1)
+    if "1st year" in raw_lower or "first year" in raw_lower:
+        block = "Academic Block 1"
+    elif "biotech" in raw_lower:
+        block = "Biotech Block"
+    elif "admin" in raw_lower:
+        block = "Admin Block"
+    elif "library" in raw_lower:
+        block = "Central Library"
+    elif "city office" in raw_lower:
+        block = "City Office"
+    elif "university" in raw_lower:
+        block = "University Block"
+
+    # Match against valid blocks if provided and not matched
+    if not block and valid_blocks:
         for vb in valid_blocks:
             if re.search(r"\b" + re.escape(vb) + r"\b", msg_clean, re.IGNORECASE):
                 block = vb
                 break
 
-    # 2. Match standard campus block patterns (e.g. Block 4, Block-I, Admin Block)
+    # Standard campus block pattern (e.g. Block 4, Block-I, Academic Block 1)
     if not block:
-        m_block = re.search(r"\b(Block\s*[-#]?\s*[0-9a-zA-Z]+|Admin\s+Block|Central\s+Library)\b", msg_clean, re.IGNORECASE)
+        m_block = re.search(r"\b(Block\s*[-#]?\s*[0-9a-zA-Z]+|Academic\s+Block\s*[0-9]+)\b", msg_clean, re.IGNORECASE)
         if m_block:
             block = m_block.group(1).strip()
             block = re.sub(r"\s+", " ", block)
 
-    # 3. Room extraction: 'Room 204', 'Lab 204', 'Room: 204', 'Room G-01'
+    if block and block.strip().lower() in ("campus", "general", "all blocks", "all", "snist", "main campus", "n/a", "none"):
+        block = ""
+
+    # 2. Floor extraction: ground, first/1st, second/2nd, third/3rd, fourth/4th
+    if re.search(r"\b(?:ground|groud)\s*(?:floor|flor|flr)?\b|\bgf\b", raw_lower):
+        floor = "Ground Floor"
+    elif re.search(r"\b(?:1st|first|1)\s*(?:floor|flor|flr)\b", raw_lower):
+        floor = "1st floor"
+    elif re.search(r"\b(?:2nd|second|2)\s*(?:floor|flor|flr)\b", raw_lower):
+        floor = "2nd Floor"
+    elif re.search(r"\b(?:3rd|third|3)\s*(?:floor|flor|flr)\b", raw_lower):
+        floor = "3rd floor"
+    elif re.search(r"\b(?:4th|fourth|4)\s*(?:floor|flor|flr)\b", raw_lower):
+        floor = "4th Floor"
+    elif re.search(r"\b(?:5th|fifth|5)\s*(?:floor|flor|flr)\b", raw_lower):
+        floor = "5th Floor"
+
+    # 3. Room extraction: 'Room 204', 'Lab 204', 'Room: 1202', '1202'
     m_room = re.search(r"\b(?:room|lab|hall|lh|class|classroom)\s*[-#:]?\s*([a-zA-Z]?-?[0-9]{1,4}[a-zA-Z]?)\b", msg_clean, re.IGNORECASE)
     if m_room:
-        room_no = m_room.group(1).strip()
+        cand_room = m_room.group(1).strip()
+        if cand_room.lower() not in ("my", "the", "a", "this", "our", "their"):
+            room_no = cand_room
     else:
-        # Check standalone 3-4 digit classroom number (e.g. 'projector in 4204')
+        # Check standalone 3-4 digit classroom number (e.g. 1202, 4204)
         m_digits = re.search(r"\b([1-9][0-9]{2,3}[a-zA-Z]?)\b", msg_clean)
         if m_digits:
             cand = m_digits.group(1).strip()
             if cand not in (block or ""):
                 room_no = cand
 
-    # 4. Strict safety: Never treat generic placeholders like 'Campus' as a specific block
-    if block and block.strip().lower() in ("campus", "general", "all blocks", "all", "snist", "main campus", "n/a", "none"):
-        block = ""
+    return {"block": block, "floor": floor, "room_no": room_no}
 
-    return block, room_no
+
+def extract_location(message: str, valid_blocks: list[str] | None = None) -> tuple[str, str]:
+    """
+    Extract location_block and room_no from message using regex and known campus blocks.
+    Returns (block, room_no).
+    """
+    details = extract_location_details(message, valid_blocks)
+    return details["block"], details["room_no"]
 
 
 def match_issue_template(message: str, templates: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, int]:
@@ -746,7 +786,10 @@ def handle_local_intent(user: dict[str, Any], message: str) -> dict[str, Any] | 
                 if hasattr(demo_db, "list_blocks"):
                     valid_blocks = demo_db.list_blocks(org_id=user_org)
 
-            block, room_no = extract_location(raw_msg, valid_blocks)
+            loc_details = extract_location_details(raw_msg, valid_blocks)
+            block = loc_details["block"]
+            floor = loc_details["floor"]
+            room_no = loc_details["room_no"]
             cat_id, cat_name, dept = _resolve_category_for_template(matched_tpl, active_categories)
 
             draft_ticket = {
@@ -754,25 +797,44 @@ def handle_local_intent(user: dict[str, Any], message: str) -> dict[str, Any] | 
                 "category_id": cat_id,
                 "category_name": cat_name,
                 "location_block": block,
+                "floor": floor,
                 "room_no": room_no,
                 "title": matched_tpl.get("default_title") or raw_msg[:60],
                 "description": raw_msg,
             }
 
             needs_location = not bool(block)
+            is_fan = "fan" in matched_tpl.get("keywords", "").lower()
+
+            if is_fan:
+                troubleshooting_header = "**Did you check if the fan switch and regulator are turned on?**\n\n"
+            else:
+                troubleshooting_header = ""
+
+            floor_disp = f" ({floor})" if floor else ""
+            room_disp = f" — Room {room_no}" if room_no else ""
+            loc_disp = f" in **{block}{floor_disp}**{room_disp}" if block else ""
+
             if needs_location:
                 prompt_msg = (
+                    f"{troubleshooting_header}"
                     f"I've identified your issue: **{matched_tpl.get('default_title')}**.\n\n"
-                    "⚠️ **Location Required:** Which campus block and room are you in? "
-                    "Please specify your location below before confirming your ticket."
+                    "⚠️ **Location Required:** Which campus **Block**, **Floor**, and **Room** are you in? "
+                    "(e.g. *Academic Block 1, 1st Floor, Room 1202*). Please specify your location below before confirming your ticket."
                 )
             else:
-                loc_disp = f" in **{block}**" + (f" — Room {room_no}" if room_no else "")
-                prompt_msg = f"I've drafted a ticket for **{matched_tpl.get('default_title')}**{loc_disp}. Please review and confirm below."
+                if is_fan:
+                    prompt_msg = (
+                        f"**Troubleshooting Check:** Did you turn the fan switch and regulator on?\n\n"
+                        f"If it's still not working, I've prepared a ticket draft for **{matched_tpl.get('default_title')}**{loc_disp}. "
+                        "Please select your room below and confirm to submit."
+                    )
+                else:
+                    prompt_msg = f"I've drafted a ticket for **{matched_tpl.get('default_title')}**{loc_disp}. Please review and confirm below."
 
             log.info(
-                "Chatbot issue template matched '%s' -> %s [Block: %s, Room: %s] (needs_location: %s, 0 Gemini calls)",
-                raw_msg[:40], matched_tpl.get("default_title"), block, room_no, needs_location
+                "Chatbot issue template matched '%s' -> %s [Block: %s, Floor: %s, Room: %s] (needs_location: %s, 0 Gemini calls)",
+                raw_msg[:40], matched_tpl.get("default_title"), block, floor, room_no, needs_location
             )
 
             return {

@@ -101,18 +101,28 @@ def chatbot_message():
                 except Exception:
                     templates = []
             tpl, score = match_issue_template(message, templates) if templates else (None, 0)
-            if not tpl or score < 20:
-                cand_block, cand_room = extract_location(message, valid_blocks)
-                if cand_block:
-                    pending_draft["location_block"] = cand_block
+            if not tpl or score < 20 or tpl.get("default_title") == pending_draft.get("title"):
+                from app.services.chatbot_local import extract_location_details
+                loc_details = extract_location_details(message, valid_blocks)
+                cand_block = loc_details["block"]
+                cand_floor = loc_details["floor"]
+                cand_room = loc_details["room_no"]
+                if cand_block or cand_floor or cand_room:
+                    if cand_block:
+                        pending_draft["location_block"] = cand_block
+                    if cand_floor:
+                        pending_draft["floor"] = cand_floor
                     if cand_room:
                         pending_draft["room_no"] = cand_room
-                    session.pop("pending_ticket_draft", None)
-                    loc_disp = f" in **{cand_block}**" + (f" — Room {cand_room}" if cand_room else "")
+                    if cand_block:
+                        session.pop("pending_ticket_draft", None)
+                    floor_disp = f" ({pending_draft.get('floor')})" if pending_draft.get("floor") else ""
+                    room_disp = f" — Room {pending_draft.get('room_no')}" if pending_draft.get("room_no") else ""
+                    loc_disp = f" in **{pending_draft.get('location_block', 'Selected Block')}{floor_disp}**{room_disp}"
                     return jsonify({
                         "type": "ticket_draft",
                         "source": "local_db",
-                        "needs_location": False,
+                        "needs_location": not bool(pending_draft.get("location_block")),
                         "valid_blocks": valid_blocks,
                         "ticket": pending_draft,
                         "message": f"Updated location to{loc_disp}. Please review and confirm your ticket below.",
